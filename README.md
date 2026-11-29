@@ -186,3 +186,7 @@ npm run check
 ```
 
 Formatting, lint, type checking, the bundle-graph gate, the tests and the esbuild bundle; the Solr tests run when `DATALAYER_SOLR_TEST_URL` names a SolrCloud with the platform's configset uploaded (`DATALAYER_SOLR_TEST_CONFIGSET`).
+
+## The core1 and run1 hosts
+
+Datalayer's planes are now served at `core1.datalayer.run` (core: IAM) and `run1.datalayer.run` (runtimes and AI); `prod1` and `r1` are no longer served. The bot keeps its own host, `discord.datalayer.run`, so its endpoint is unchanged. The app's settings in the Discord Developer Portal that still name `prod1` or `r1` (an OAuth redirect, a link) are to be taken over later.
