@@ -765,7 +765,7 @@ function wired(answer: (method: string, url: string) => Response | undefined) {
     if (!answered) throw new Error(`unexpected ${method} ${url}`);
     return answered;
   }) as typeof fetch;
-  const API = "https://r1.datalayer.run";
+  const API = "https://run1.datalayer.run";
   const hostKeyFor = async () => "dlhk_test_key";
   const agent = new HttpAgentClient<DiscordTurn>(
     API,
@@ -878,7 +878,7 @@ describe("/ask through the real clients (DC-105)", () => {
       if (url.endsWith("/messages/@original") && method === "PATCH")
         return Response.json({ channel_id: CHANNEL, id: original });
       if (url.endsWith("/apps/hosts/self/token"))
-        return Response.json(EXCHANGED("https://r1.datalayer.run"));
+        return Response.json(EXCHANGED("https://run1.datalayer.run"));
       if (url.endsWith("/rt-1/api/v1/apps/sessions"))
         return STREAM(session, "Option B ", "is safer.");
       if (url.endsWith(`/apps/hosts/sessions/${session}`) && method === "PUT")
@@ -934,7 +934,7 @@ describe("/ask through the real clients (DC-105)", () => {
         return Response.json({ channel_id: CHANNEL, id: original });
       }
       if (url.endsWith("/apps/hosts/self/token"))
-        return Response.json(EXCHANGED("https://r1.datalayer.run"));
+        return Response.json(EXCHANGED("https://run1.datalayer.run"));
       if (url.endsWith("/rt-1/api/v1/apps/sessions"))
         return STREAM(session, "Option B ", "is safer.");
       if (url.endsWith(`/apps/hosts/sessions/${session}`))

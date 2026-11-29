@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 
 /** A complete development environment. Test values: nothing here is a credential. */
 export const ENVIRONMENT = {
-  DATALAYER_API_URL: "https://r1.datalayer.run",
+  DATALAYER_API_URL: "https://run1.datalayer.run",
   DATALAYER_DISCORD_ROLE: "all",
   DATALAYER_WEB_URL: "https://datalayer.ai",
   DATALAYER_DISCORD_APP_URL: "https://discord.example.datalayer.run",

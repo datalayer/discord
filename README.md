@@ -6,7 +6,7 @@
 
 `@Datalayer` brings a Datalayer application into a Discord server: `/ask` in a channel or thread, the _Ask Datalayer_ message command, `/datalayer` for a person's link and thread, and `/datalayer-admin` for the server. Discord is a host of Datalayer's existing session and approval contracts (the shared host kit in agent-runtimes' `src/portable/hosts`); it is not a separate agent runtime.
 
-The user and administrator documentation is at [datalayer.ai/docs/discord](https://datalayer.ai/docs/discord). The service's settings, roles, Solr collection and image are in [`docs/operations.md`](docs/operations.md); the decisions in [`docs/adr/`](docs/adr/). `discord:0.1.4` runs on r1 (the ingress, worker and gateway roles) at `https://discord-dev.datalayer.run` for `Datalayer Dev`; the pilot's host `https://discord.datalayer.run` has its certificate and waits on the pilot application (DC-501).
+The user and administrator documentation is at [datalayer.ai/docs/discord](https://datalayer.ai/docs/discord). The service's settings, roles, Solr collection and image are in [`docs/operations.md`](docs/operations.md); the decisions in [`docs/adr/`](docs/adr/). `discord:0.1.4` runs on run1 (the ingress, worker and gateway roles) at `https://discord-dev.datalayer.run` for `Datalayer Dev`; the pilot's host `https://discord.datalayer.run` has its certificate and waits on the pilot application (DC-501).
 
 ## Creating the Discord applications
 
@@ -14,10 +14,10 @@ There are two applications, both owned by a Discord **team**, never by a persona
 
 | Application     | Used for                                                 | Public bot | Endpoints                              |
 | --------------- | -------------------------------------------------------- | ---------- | -------------------------------------- |
-| `Datalayer Dev` | Development, on r1 (`https://discord-dev.datalayer.run`) | off        | `https://discord-dev.datalayer.run`    |
-| `Datalayer`     | The r1 pilot, the service deployed beside Slack's        | on         | the service's host name on r1 (DC-501) |
+| `Datalayer Dev` | Development, on run1 (`https://discord-dev.datalayer.run`) | off        | `https://discord-dev.datalayer.run`    |
+| `Datalayer`     | The run1 pilot, the service deployed beside Slack's        | on         | the service's host name on run1 (DC-501) |
 
-Do the steps below once for each application. Keep every value you copy in a password manager until it reaches `.env` (development) or the Secret (r1); never paste one into an issue, a chat, a commit or the shell's history.
+Do the steps below once for each application. Keep every value you copy in a password manager until it reaches `.env` (development) or the Secret (run1); never paste one into an issue, a chat, a commit or the shell's history.
 
 ### 1. Make the team (once)
 
@@ -91,7 +91,7 @@ DATALAYER_DISCORD_BOT_TOKEN=
 DATALAYER_DISCORD_CLIENT_SECRET=
 DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY_VERSION=1
 DATALAYER_DISCORD_APP_URL=https://<your tunnel>
-DATALAYER_API_URL=https://r1.datalayer.run
+DATALAYER_API_URL=https://run1.datalayer.run
 DATALAYER_WEB_URL=https://datalayer.ai
 ```
 
@@ -104,19 +104,19 @@ curl --fail https://<your tunnel>/healthz
 
 In the monorepo, agent-runtimes' `watch:lib` serves `lib/portable`; in a standalone clone, run `npm install` then `npm run fetch:agent-runtimes` first. The service refuses to start and names each missing or malformed setting.
 
-**The r1 pilot:** put the four values in the r1 Secret `datalayer-discord-env` of the `datalayer-api` namespace, under the setting names (`DATALAYER_DISCORD_APPLICATION_ID`, `DATALAYER_DISCORD_PUBLIC_KEY`, `DATALAYER_DISCORD_BOT_TOKEN`, `DATALAYER_DISCORD_CLIENT_SECRET`), from a file that never enters Git and is removed after:
+**The run1 pilot:** put the four values in the run1 Secret `datalayer-discord-env` of the `datalayer-api` namespace, under the setting names (`DATALAYER_DISCORD_APPLICATION_ID`, `DATALAYER_DISCORD_PUBLIC_KEY`, `DATALAYER_DISCORD_BOT_TOKEN`, `DATALAYER_DISCORD_CLIENT_SECRET`), from a file that never enters Git and is removed after:
 
 ```bash
 kubectl -n datalayer-api create secret generic datalayer-discord-env \
-  --from-env-file=/path/to/discord-r1.env
-shred -u /path/to/discord-r1.env
+  --from-env-file=/path/to/discord-run1.env
+shred -u /path/to/discord-run1.env
 ```
 
-Then set `DATALAYER_DISCORD_ENABLED=true` in `~/.datalayer/datalayerrc-r1` and run the `p reup` the builder hands over with the chart (DC-501). Go on once `https://<host>/readyz` answers 200.
+Then set `DATALAYER_DISCORD_ENABLED=true` in `~/.datalayer/datalayerrc-run1` and run the `p reup` the builder hands over with the chart (DC-501). Go on once `https://<host>/readyz` answers 200.
 
 ### 8. Enter the endpoints
 
-Once the service answers on its host (`https://discord-dev.datalayer.run` for `Datalayer Dev`, `https://discord.datalayer.run` for the pilot; both run on r1 with Let's Encrypt certificates), open the application at [discord.com/developers/applications](https://discord.com/developers/applications) and fill these three fields, each followed by **Save Changes** (the green bar at the bottom):
+Once the service answers on its host (`https://discord-dev.datalayer.run` for `Datalayer Dev`, `https://discord.datalayer.run` for the pilot; both run on run1 with Let's Encrypt certificates), open the application at [discord.com/developers/applications](https://discord.com/developers/applications) and fill these three fields, each followed by **Save Changes** (the green bar at the bottom):
 
 | Left menu               | Field                                                                                | `Datalayer Dev`                                            | The pilot (`Datalayer`)                                |
 | ----------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------- | ------------------------------------------------------ |

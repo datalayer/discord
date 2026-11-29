@@ -84,7 +84,7 @@ jobs:
             -e DATALAYER_DISCORD_BOT_TOKEN=ci-only-not-a-bot-token -e DATALAYER_DISCORD_CLIENT_SECRET=ci-only \
             -e DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY="$key" \
             -e DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY_VERSION=1 \
-            -e DATALAYER_DISCORD_APP_URL=https://discord.example -e DATALAYER_API_URL=https://r1.example \
+            -e DATALAYER_DISCORD_APP_URL=https://discord.example -e DATALAYER_API_URL=https://run1.example \
             -e DATALAYER_WEB_URL=https://datalayer.example \
             datalayer-discord:ci
           for i in $(seq 1 30); do
