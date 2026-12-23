@@ -40,7 +40,7 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "@datalayer/agent-runtimes": ">=1.6.41 <2"
+    "@datalayer/agent-runtimes": ">=1.13.82 <2"
   },
   "peerDependenciesMeta": {
     "@datalayer/agent-runtimes": {
