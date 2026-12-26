@@ -71,7 +71,7 @@ function page(
     "content-type": "text/html; charset=utf-8",
   });
   response.end(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1rem;line-height:1.5"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(words)}</p><p><a href="${escapeHtml(webUrl.replace(/\/+$/, ""))}/docs/agents/channels#discord">Read the guide</a></p></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body style="font-family:system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1rem;line-height:1.5"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(words)}</p><p><a href="${escapeHtml(webUrl.replace(/\/+$/, ""))}/docs/agents/channels/discord">Read the guide</a></p></body></html>`,
   );
 }
 

@@ -1446,7 +1446,7 @@ export class Worker {
               ? `New questions here go to ${name(self.defaultDeployment)}.`
               : "No default application: `/datalayer app`.",
           `You asked ${used} question${used === 1 ? "" : "s"} this hour (limit ${this.deps.limits.user}).`,
-          `Guide: ${webUrl.replace(/\/+$/, "")}/docs/agents/channels#discord`,
+          `Guide: ${webUrl.replace(/\/+$/, "")}/docs/agents/channels/discord`,
         ].join("\n"),
       );
     }

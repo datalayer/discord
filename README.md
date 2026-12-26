@@ -6,7 +6,7 @@
 
 `@Datalayer` brings a Datalayer application into a Discord server: `/ask` in a channel or thread, the _Ask Datalayer_ message command, `/datalayer` for a person's link and thread, and `/datalayer-admin` for the server. Discord is a host of Datalayer's existing session and approval contracts (the shared host kit in agent-runtimes' `src/portable/hosts`); it is not a separate agent runtime.
 
-The user and administrator documentation is at [datalayer.ai/docs/agents/channels#discord](https://datalayer.ai/docs/agents/channels#discord). The service's settings, roles, Solr collection and image are in [`docs/operations.md`](docs/operations.md); the decisions in [`docs/adr/`](docs/adr/). `discord:0.1.4` runs on run1 (the ingress, worker and gateway roles) at `https://discord-dev.datalayer.run` for `Datalayer Dev`; the pilot's host `https://discord.datalayer.run` has its certificate and waits on the pilot application (DC-501).
+The user and administrator documentation is at [datalayer.ai/docs/agents/channels/discord](https://datalayer.ai/docs/agents/channels/discord). The service's settings, roles, Solr collection and image are in [`docs/operations.md`](docs/operations.md); the decisions in [`docs/adr/`](docs/adr/). `discord:0.1.4` runs on run1 (the ingress, worker and gateway roles) at `https://discord-dev.datalayer.run` for `Datalayer Dev`; the pilot's host `https://discord.datalayer.run` has its certificate and waits on the pilot application (DC-501).
 
 ## Creating the Discord applications
 
@@ -164,7 +164,7 @@ Server commands appear at once but not in direct messages. For the pilot, regist
 4. `/datalayer status` shows the connection, your link and the application. Then `/ask question: Summarize the launch risks` in a channel: the answer comes in a thread started from it.
 5. A second member account, unlinked, should be told privately to link first.
 
-User and administrator documentation is published at [datalayer.ai/docs/agents/channels#discord](https://datalayer.ai/docs/agents/channels#discord).
+User and administrator documentation is published at [datalayer.ai/docs/agents/channels/discord](https://datalayer.ai/docs/agents/channels/discord).
 
 ### When something does not work
 

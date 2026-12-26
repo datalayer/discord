@@ -100,7 +100,7 @@ describe("/datalayer (DC-104, DC-106)", () => {
     expect(words).toContain("Your Datalayer account is linked.");
     expect(words).toContain("You asked 1 question this hour");
     expect(words).toContain(
-      "https://datalayer.ai/docs/agents/channels#discord",
+      "https://datalayer.ai/docs/agents/channels/discord",
     );
   });
 

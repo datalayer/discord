@@ -108,7 +108,7 @@ What it allows and requires of this service:
   and fully describes to users of your Application what data you collect,
   how you use and share such data with us and third parties, and how users
   can request deletion of such data", linked in the Developer Portal and
-  reachable from the application (`/docs/agents/channels#discord-privacy-security-and-support` links it).
+  reachable from the application (`/docs/agents/channels/discord#privacy-security-and-support` links it).
 - **Deletion.** Terms §5: delete API Data promptly when no longer necessary,
   when the application stops, when Discord or the user asks; "an easily
   accessible way to ask for their API Data to be modified and deleted"
@@ -120,7 +120,7 @@ What it allows and requires of this service:
 - **Users.** Policy 2 and 5: no process started on a person's behalf without
   their permission, no unsolicited direct messages (the bot writes to a DM
   only in answer to the person, or for a decision that waits on them); a way
-  to report problems with the application (`/docs/agents/channels#discord-privacy-security-and-support`).
+  to report problems with the application (`/docs/agents/channels/discord#privacy-security-and-support`).
 
 Taken by the owner's sign-off (20 October 2026), as it stands: that Datalayer's model-provider agreements
 carry the §12(a) terms, and the privacy policy's Discord paragraph.
