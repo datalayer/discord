@@ -3,7 +3,7 @@ import type { ApplicationRefusal } from "@datalayer/agent-runtimes/lib/portable/
 /**
  * What @Datalayer says in Discord, in one place (no silent degradation —
  * each refusal has its sentence and its repair). The
- * landing's `/docs/discord` troubleshooting section names the same cases.
+ * landing's `/docs/agents/channels#discord-troubleshooting` section names the same cases.
  */
 export const WORDS = {
   notConnected:

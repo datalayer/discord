@@ -99,7 +99,9 @@ describe("/datalayer (DC-104, DC-106)", () => {
     expect(words).toContain("connected to Datalayer");
     expect(words).toContain("Your Datalayer account is linked.");
     expect(words).toContain("You asked 1 question this hour");
-    expect(words).toContain("https://datalayer.ai/docs/discord");
+    expect(words).toContain(
+      "https://datalayer.ai/docs/agents/channels#discord",
+    );
   });
 
   it("start-over opens a new session generation in a thread, and is refused in a channel", async () => {
