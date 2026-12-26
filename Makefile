@@ -29,7 +29,8 @@
 # 0.1.10: v0.2.0 — the store, the queue, quotas, dead letters and the gateway's leader lease in the cluster's
 #        Solr collection `discord` (src/solr/), PostgreSQL gone: no migrations, no database roles,
 #        DATALAYER_SOLR_* in place of DATABASE_URL; agent-runtimes 1.6.41.
-VERSION ?= 0.1.10
+# 0.1.11: doc links to each channel's own page.
+VERSION ?= 0.1.11
 REGISTRY ?= $(DATALAYER_DOCKER_REGISTRY)
 EXPORT := $(HOME)/.cache/discord-export-$(shell git rev-parse --short HEAD)
 
