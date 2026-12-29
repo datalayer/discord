@@ -25,9 +25,9 @@ import { connected, harness, type Harness } from "../support/worker.js";
  * Direct messages to the bot (DC-203): a DM names no server, so it goes to
  * the one server of the application where the person is linked, or the one
  * they chose among several from a select that holds their question. It is
- * the person's own session there, place `direct`: an application kept to
- * direct messages answers in the DM and is refused in a channel and a
- * thread. A person linked nowhere is told how to link. An approval of a
+ * the person's own session there, place `direct`: an application shipped
+ * to no channel answers in the DM, and a channel no agent was shipped to
+ * answers nobody. A person linked nowhere is told how to link. An approval of a
  * DM's turn is its card, in the DM.
  */
 
@@ -56,11 +56,12 @@ describe("direct messages (DC-203)", () => {
     await connected(h);
     // What a person's use of @Datalayer in the server left: linked there.
     await h.store.setLinked(APPLICATION, GUILD, ALICE, true);
-    // Writer is kept to direct messages, and the server's default.
+    // Writer, shipped to no channel, is the server's default; no agent
+    // was shipped to any channel.
     h.hosts.self = {
       ...h.hosts.self,
+      anywhere: "",
       defaultDeployment: "deployment-2",
-      directOnly: ["deployment-2"],
     };
   });
 
@@ -115,7 +116,7 @@ describe("direct messages (DC-203)", () => {
     ]);
   });
 
-  it("refuses the application kept to direct messages in a channel and in a thread", async () => {
+  it("refuses in a channel and in a thread no agent was shipped to, naming the channel's id", async () => {
     // /ask in the channel, the default being Writer.
     await h.worker.handle(h.job({ n: 902 }));
     // A mention in a thread.
@@ -128,12 +129,11 @@ describe("direct messages (DC-203)", () => {
       mentioned: true,
     });
     expect(h.agent.started).toEqual([]);
-    expect(h.port.bodies("followUp").at(-1)?.content).toBe(
-      refusalWords("direct-only"),
-    );
-    expect(h.port.bodies("createMessage").at(-1)?.content).toBe(
-      refusalWords("direct-only"),
-    );
+    // A thread is checked as its parent channel.
+    const words = refusalWords("not-shipped-here", { channelId: CHANNEL });
+    expect(words).toContain(CHANNEL);
+    expect(h.port.bodies("followUp").at(-1)?.content).toBe(words);
+    expect(h.port.bodies("createMessage").at(-1)?.content).toBe(words);
   });
 
   it("asks a person linked in several servers which one, holds their question, and answers it once there, for them only", async () => {
@@ -210,7 +210,7 @@ describe("direct messages (DC-203)", () => {
     await h.store.setAllowances(APPLICATION, GUILD, [
       {
         applicationId: "deployment-2",
-        channelPolicy: "direct-only",
+        scope: "direct",
         enabled: true,
         name: "Writer",
       },

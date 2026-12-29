@@ -5,6 +5,7 @@ import {
   quotaWords,
   resetOf,
   resolveApplication,
+  scopeOf,
   TurnState,
   usableAllowances,
   userQuotaKey,
@@ -617,7 +618,11 @@ export class Worker {
       );
       return this.#component(job, token, installation, hostKey);
     }
-    if (job.command?.name !== "ask") return say(WORDS.directLater);
+    // `/datalayer app` switches the DM's application; `/ask` asks.
+    const switching =
+      job.command?.name === "datalayer" && job.command.subcommand === "app";
+    if (job.command?.name !== "ask" && !switching)
+      return say(WORDS.directLater);
     const found = await this.#directInstallation(
       job.key.applicationId,
       job.userId,
@@ -627,11 +632,13 @@ export class Worker {
       await this.deps.port.editOriginal(
         token,
         await this.#directChoiceBody(job.userId, found.choose, {
-          prompt: String(job.command.options.question ?? ""),
+          prompt: String(job.command?.options.question ?? ""),
         }),
       );
       return;
     }
+    if (switching)
+      return this.#datalayer(job, token, found.installation, found.hostKey);
     return this.#ask(job, token, found.installation, found.hostKey);
   }
 
@@ -753,11 +760,10 @@ export class Worker {
       installation.guildId,
       self.deployments.map((one) => ({
         applicationId: one.uid,
-        channelPolicy: self.directOnly.includes(one.uid)
-          ? ("direct-only" as const)
-          : ("channels" as const),
-        enabled: true,
-        name: one.appName || one.uid,
+        // An application answers a host only while always on.
+        enabled: one.alwaysOn,
+        name: one.agentspecName || one.uid,
+        scope: scopeOf(self, one.uid),
       })),
     );
     return self;
@@ -794,7 +800,11 @@ export class Worker {
       typeof job.command?.options.application === "string"
         ? job.command.options.application
         : undefined;
+    const direct = isDirect(key);
+    // In a direct message switching is explicit (`/datalayer app`); in a
+    // channel only the application shipped there answers (below).
     if (
+      direct &&
       binding?.deploymentUid &&
       explicit &&
       explicit !== binding.deploymentUid
@@ -806,24 +816,58 @@ export class Worker {
       installation.guildId,
     );
     const place = placeOf(key);
+    const rule = direct
+      ? undefined
+      : self.channels.find((one) => one.id === place.id);
+    // The shared rule (agent-runtimes' portable hosts): in a direct message
+    // the thread's own, the choice, the next session's, the default; in a
+    // channel (a thread as its parent) the one bound to the channel, else
+    // the any-channel application; nobody in a channel turned off or
+    // shipped none. Read from the installation just read, no other call.
     const resolution = await resolveApplication({
       allowances,
-      channel: async () => {
-        const rule = self.channels.find((one) => one.id === place.id);
-        return rule
+      anywhere: async () => self.anywhere || undefined,
+      channel: async () =>
+        rule
           ? {
               state: rule.state,
               ...(rule.deployment ? { applicationId: rule.deployment } : {}),
             }
-          : undefined;
-      },
+          : undefined,
       defaultApplication: async () => self.defaultDeployment,
       explicit,
       next: async () => binding?.nextDeploymentUid,
       threadApplication: binding?.deploymentUid,
-      visibility: isDirect(key) ? "direct" : "channel",
+      visibility: direct ? "direct" : "channel",
     });
-    if (!resolution.ok) return say(refusalWords(resolution.refusal));
+    // In a channel, the thread's own application wins over `/ask
+    // application:`, so one naming another than the one shipped there is
+    // refused too. Each refusal names what was asked for, else the
+    // channel's id, which the agent's owner ships an agent to.
+    const refused =
+      !resolution.ok
+        ? resolution.refusal
+        : !direct && explicit && explicit !== resolution.applicationId
+          ? ("not-shipped-here" as const)
+          : undefined;
+    if (refused || !resolution.ok) {
+      const shipped =
+        (rule?.state === "allow" && rule.deployment) || self.anywhere;
+      const named = shipped
+        ? [binding?.deploymentUid, explicit, binding?.nextDeploymentUid].find(
+            (one) => one && one !== shipped,
+          )
+        : undefined;
+      return say(
+        refusalWords(refused ?? "no-application", {
+          channelId: place.id,
+          name: named
+            ? (allowances.find((one) => one.applicationId === named)?.name ??
+              named)
+            : undefined,
+        }),
+      );
+    }
 
     // One turn per thread, claimed insert-first. A second copy of
     // this very job (another worker) says nothing; another person's prompt
@@ -1429,7 +1473,15 @@ export class Worker {
         ? undefined
         : await store.thread(threadIdOf(job.key));
       const name = (uid?: string) =>
-        self.deployments.find((one) => one.uid === uid)?.appName || uid;
+        self.deployments.find((one) => one.uid === uid)?.agentspecName || uid;
+      // Who answers in this channel (a thread as its parent): the one bound
+      // to it, else the any-channel application, else nobody.
+      const place = placeOf(job.key);
+      const rule = self.channels.find((one) => one.id === place.id);
+      const shipped =
+        rule?.state === "allow" && rule.deployment
+          ? rule.deployment
+          : self.anywhere;
       const used = await this.deps.quotas.quotaUsed(
         userQuotaKey(external, job.userId),
         windowOf(new Date(this.deps.clock.now())),
@@ -1442,23 +1494,23 @@ export class Worker {
             : "Your Datalayer account is not linked: `/datalayer link`.",
           thread?.deploymentUid
             ? `This thread runs ${name(thread.deploymentUid)}.`
-            : self.defaultDeployment
-              ? `New questions here go to ${name(self.defaultDeployment)}.`
-              : "No default application: `/datalayer app`.",
+            : rule?.state === "deny"
+              ? "@Datalayer is turned off in this channel."
+              : shipped
+                ? `New questions in this channel go to ${name(shipped)}.`
+                : `No agent was shipped to this channel (id ${place.id}) yet.`,
           `You asked ${used} question${used === 1 ? "" : "s"} this hour (limit ${this.deps.limits.user}).`,
           `Guide: ${webUrl.replace(/\/+$/, "")}/docs/agents/channels/discord`,
         ].join("\n"),
       );
     }
     if (sub === "app" || sub === "start-over") {
-      // A thread's application and session are switched inside the thread;
-      // in a channel, `/ask application:` names it for that question.
+      // In a channel only the application shipped there answers: the
+      // application is switched in a direct message only; a session is
+      // started over inside its thread.
+      if (sub === "app" && !isDirect(job.key)) return say(WORDS.appInDirect);
       if (job.threadFromOriginal)
-        return say(
-          sub === "app"
-            ? "In a channel, name the application with `/ask application:`. Inside a thread @Datalayer answers in, `/datalayer app` switches the thread's application."
-            : "Start over works inside a thread @Datalayer answers in.",
-        );
+        return say("Start over works inside a thread @Datalayer answers in.");
       const threadKey = threadIdOf(job.key);
       // Only an authorized person starts over or switches: linked,
       // and the thread's opener while one is recorded.
@@ -1505,7 +1557,6 @@ export class Worker {
           installation.applicationId,
           installation.guildId,
         ),
-        "channel",
       ).slice(0, 25);
       if (choices.length === 0) return say(refusalWords("no-application"));
       const renderId = newRenderId();
@@ -1536,7 +1587,7 @@ export class Worker {
           },
         ],
         content:
-          "Which application answers in this thread? Switching starts a new session.",
+          "Which application answers your direct messages? Switching starts a new session.",
         flags: EPHEMERAL,
       });
       return;
@@ -2307,7 +2358,6 @@ export class Worker {
           installation.applicationId,
           installation.guildId,
         ),
-        "channel",
       ).find((one) => one.applicationId === chosen);
       if (!chosen || !allowed) {
         await this.deps.port.followUp(

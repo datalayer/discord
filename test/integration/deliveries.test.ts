@@ -123,7 +123,7 @@ async function bound(h: Harness): Promise<void> {
   await h.store.setAllowances(APPLICATION, GUILD, [
     {
       applicationId: "deployment-1",
-      channelPolicy: "channels",
+      scope: "anywhere",
       enabled: true,
       name: "Launch Review",
     },

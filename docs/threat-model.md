@@ -16,7 +16,7 @@ Discord member ──(signed interaction, Ed25519)──► ingress /discord/int
                                     Solr collection discord (jobs, claims, encrypted tokens)
                                                     │
                                                     ▼
-                    worker ──(host key + member id)──► ai-agents /apps/hosts/self/token ──► 15-min host token
+                    worker ──(host key + member id)──► ai-agents /agents/hosts/self/token ──► 15-min host token
                        │                                                                          │
                        │◄──────────────── AG-UI stream (session API, HTTPS, Datalayer's origin) ◄─┘
                        │
@@ -24,7 +24,7 @@ Discord member ──(signed interaction, Ed25519)──► ingress /discord/int
 
 ai-agents ──(signed delivery, HMAC)──► /datalayer/deliveries/{host} ──► queue ──► worker ──► Discord REST
 Discord ──(signed webhook event)──► /discord/events (APPLICATION_AUTHORIZED) ──► 204, persisted
-Owner ──(Ship card: one-use bind code)──► /discord/install ──► Discord OAuth2 (code grant) ──► callback ──► POST /apps/hosts/bind
+Owner ──(Ship card: one-use bind code)──► /discord/install ──► Discord OAuth2 (code grant) ──► callback ──► POST /agents/hosts/bind
 ```
 
 What crosses into Datalayer: the invocation only (the command's options, the

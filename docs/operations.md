@@ -39,7 +39,7 @@ and a push naming another, or none, is refused. A secret kept without a key
 was derived from the platform's shared secret: its pushes are accepted until
 31 December 2026, 00:00 UTC only. At start and every hour the service asks
 Datalayer whether each server's webhook must be registered again
-(`GET /apps/hosts/self` answers `delivery.renew`), registers it again at the
+(`GET /agents/hosts/self` answers `delivery.renew`), registers it again at the
 same address and keeps the new secret where the old one was (the kit's
 `DeliveryRenewal`; a failure is logged as `delivery.not_renewed` and tried
 again the next hour, the outbox carrying the deliveries meanwhile).

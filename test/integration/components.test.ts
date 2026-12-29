@@ -1,7 +1,7 @@
 import { MemoryWorkQueue } from "@datalayer/agent-runtimes/lib/portable/hosts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { threadIdOf, type ThreadKey } from "../../src/domain.js";
+import { DIRECT, threadIdOf, type ThreadKey } from "../../src/domain.js";
 import { interactionsRoute, RESPONSE } from "../../src/interactions.js";
 import { EPHEMERAL, START_OVER_LABEL } from "../../src/render.js";
 import type { DiscordJob } from "../../src/resources.js";
@@ -40,6 +40,15 @@ const IN_THREAD: ThreadKey = {
   guildId: GUILD,
   parentId: CHANNEL,
   thread: THREAD,
+};
+
+/** The bot's DM with Alice, where she switches her application. */
+const DM = id(600);
+const IN_DIRECT: ThreadKey = {
+  applicationId: APPLICATION,
+  channelId: DM,
+  guildId: DIRECT,
+  thread: DM,
 };
 
 class Queue extends MemoryWorkQueue<DiscordJob> {
@@ -108,22 +117,30 @@ describe("components through the interaction handler (DC-207)", () => {
     close = undefined;
   });
 
-  /** One interaction in the thread, by a person; its kept job run by the worker. */
+  /** One interaction in the thread (or the bot's DM), by a person; its kept job run by the worker. */
   async function interact(
     userId: string,
     data: Record<string, unknown>,
     type: 2 | 3,
     message?: Record<string, unknown>,
+    direct = false,
   ): Promise<unknown> {
     const before = queue.jobs.length;
     const answer = await send({
       app_permissions: "309237763136",
       application_id: APPLICATION,
-      channel: { id: THREAD, parent_id: CHANNEL, type: 11 },
+      ...(direct
+        ? {
+            channel: { id: DM, type: 1 },
+            user: { id: userId, username: userId },
+          }
+        : {
+            channel: { id: THREAD, parent_id: CHANNEL, type: 11 },
+            guild_id: GUILD,
+            member: { user: { id: userId, username: userId } },
+          }),
       data,
-      guild_id: GUILD,
       id: id(1000 + (n += 1)),
-      member: { user: { id: userId, username: userId } },
       token: "interaction-token-for-tests",
       type,
       version: 1,
@@ -134,11 +151,13 @@ describe("components through the interaction handler (DC-207)", () => {
     return answer;
   }
 
-  const datalayer = (userId: string, subcommand: string) =>
+  const datalayer = (userId: string, subcommand: string, direct = false) =>
     interact(
       userId,
       { name: "datalayer", options: [{ name: subcommand, type: 1 }], type: 1 },
       2,
+      undefined,
+      direct,
     );
 
   /** The ephemeral message the person was shown, as Discord gives it back on a press. */
@@ -166,21 +185,33 @@ describe("components through the interaction handler (DC-207)", () => {
 
   const told = () => h.port.bodies("followUp").at(-1)?.content;
 
-  it("switches the thread's application once, for the person it was offered to, from a menu in an ephemeral message", async () => {
-    expect(await datalayer(ALICE, "app")).toEqual({
+  it("switches a direct message's application once, for the person it was offered to, from a menu in an ephemeral message", async () => {
+    await h.store.setLinked(APPLICATION, GUILD, ALICE, true);
+    await h.store.saveThread({
+      applicationId: APPLICATION,
+      channelId: DM,
+      deploymentUid: "deployment-1",
+      generation: 0,
+      guildId: DIRECT,
+      openedBy: ALICE,
+      sessionUid: KEPT,
+      threadKey: threadIdOf(IN_DIRECT),
+    });
+    expect(await datalayer(ALICE, "app", true)).toEqual({
       data: { flags: EPHEMERAL },
       type: RESPONSE.deferredMessage,
     });
     const { customId, message } = shown();
     expect(customId).toMatch(/^dc:app:/);
-    // The ephemeral payload names no thread: its row does.
-    expect(JSON.stringify(message)).not.toContain(THREAD);
+    // The ephemeral payload names no conversation: its row does.
+    expect(JSON.stringify(message)).not.toContain(DM);
     const choose = (userId: string, value: string) =>
       interact(
         userId,
         { component_type: 3, custom_id: customId, values: [value] },
         3,
         message,
+        true,
       );
 
     // Another person's choice: deferred as an update, then refused privately.
@@ -188,7 +219,7 @@ describe("components through the interaction handler (DC-207)", () => {
       type: RESPONSE.deferredUpdate,
     });
     expect(told()).toBe(WORDS.notYours);
-    expect(await h.store.thread(threadIdOf(IN_THREAD))).toMatchObject({
+    expect(await h.store.thread(threadIdOf(IN_DIRECT))).toMatchObject({
       generation: 0,
       sessionUid: KEPT,
     });
@@ -197,7 +228,7 @@ describe("components through the interaction handler (DC-207)", () => {
     expect(h.port.bodies("editOriginal").at(-1)?.content).toBe(
       "Writer answers the next question here, in a new session.",
     );
-    const switched = await h.store.thread(threadIdOf(IN_THREAD));
+    const switched = await h.store.thread(threadIdOf(IN_DIRECT));
     expect(switched).toMatchObject({
       generation: 1,
       nextDeploymentUid: "deployment-2",
@@ -207,7 +238,7 @@ describe("components through the interaction handler (DC-207)", () => {
     // Once: a second choice from the same menu changes nothing.
     await choose(ALICE, "deployment-1");
     expect(told()).toBe(WORDS.alreadyAnswered);
-    expect(await h.store.thread(threadIdOf(IN_THREAD))).toMatchObject({
+    expect(await h.store.thread(threadIdOf(IN_DIRECT))).toMatchObject({
       generation: 1,
       nextDeploymentUid: "deployment-2",
     });
@@ -221,6 +252,8 @@ describe("components through the interaction handler (DC-207)", () => {
         type: 1,
       },
       2,
+      undefined,
+      true,
     );
     const [turn] = h.agent.started;
     expect(turn?.applicationId).toBe("deployment-2");

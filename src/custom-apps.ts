@@ -47,7 +47,7 @@ import { BodyTooLargeError, rawBodyOf } from "./verify.js";
  * bot to their server themselves (the authorize URL the card shows, with
  * the permissions Datalayer's own asks), then paste its application id,
  * public key and bot token on the card. The card has made the pending
- * installation at Datalayer (`POST /apps/hosts`, provider `custom`) and
+ * installation at Datalayer (`POST /agents/hosts`, provider `custom`) and
  * posts `{bind_code, application_id, public_key, bot_token, guild_id?}` to
  * `POST /discord/apps/install` (only the card's origin may post: CORS).
  *

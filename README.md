@@ -164,6 +164,16 @@ Server commands appear at once but not in direct messages. For the pilot, regist
 4. `/datalayer status` shows the connection, your link and the application. Then `/ask question: Summarize the launch risks` in a channel: the answer comes in a thread started from it.
 5. A second member account, unlinked, should be told privately to link first.
 
+### Where an agent answers
+
+An agent's owner ships any of their agents to a server from Datalayer (Settings → Discord, or the agent's Deploy tab → Discord), with a scope, as for Slack:
+
+- **Any channel**: the agent answers in every channel of the server (a thread as its parent channel). At most one agent of a server answers in any channel (`anywhere` at ai-agents). An application a person brings answers as its one agent in any channel.
+- **One channel**: a channel rule binds the channel's id to the agent. In that channel it alone answers, the any-channel agent included.
+- Neither: the agent answers in direct messages only, where `/datalayer app` picks among the server's agents (the default first).
+
+A channel can also be turned off (`deny`): nobody answers there. The worker resolves each prompt with agent-runtimes' shared `resolveApplication` over the installation it reads before each prompt (`GET /api/ai-agents/v1/agents/hosts/self`, one call): in a channel, a thread's own agent or `/ask application:` naming another than the one shipped there is refused privately, and a channel no agent was shipped to says its own channel id, so its owner can ship one there. ai-agents checks the same rule at every host credential exchange (`place_allows`): nothing in this service authorizes alone. The agent CLI drives the same from a terminal: `agent channels discord ls|install|channel|pause|resume|uninstall|post` (agent-runtimes).
+
 User and administrator documentation is published at [datalayer.ai/docs/agents/channels/discord](https://datalayer.ai/docs/agents/channels/discord).
 
 ### When something does not work

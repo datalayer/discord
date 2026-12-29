@@ -19,7 +19,9 @@ export const WORDS = {
   writeQuestion: "Write your question as text.",
   busy: "A turn is already running in this thread. Press Stop on it, or wait for it to finish.",
   switchExplicitly:
-    "This thread runs another application. Run `/datalayer app` to switch, which starts a new session here.",
+    "This conversation runs another application. Run `/datalayer app` here to switch, which starts a new session.",
+  appInDirect:
+    "In a channel, the agent shipped to that channel answers: nobody switches it there. To talk with another agent, run `/datalayer app` in a direct message with @Datalayer.",
   refusedByDatalayer:
     "Datalayer refused this request for your account: you may not open this application here. Ask its owner for access.",
   failed:
@@ -58,16 +60,26 @@ export function whoDecides(ownerId: string): string {
   return `Only <@${ownerId}> decides this request: it waits on them.`;
 }
 
-/** A resolution refusal in Discord's words. */
-export function refusalWords(refusal: ApplicationRefusal): string {
+/**
+ * A resolution refusal in Discord's words. `not-shipped-here` names the
+ * application asked for when there is one (a thread's own, or `/ask
+ * application:`), else the channel's id, which the agent's owner ships an
+ * agent to from Datalayer.
+ */
+export function refusalWords(
+  refusal: ApplicationRefusal,
+  context: Readonly<{ name?: string; channelId?: string }> = {},
+): string {
   switch (refusal) {
     case "channel-denied":
-      return "@Datalayer does not answer in this channel: its Datalayer owner denied it. Ask in another channel.";
+      return "@Datalayer is turned off in this channel by its Datalayer owner. Ask it in a direct message instead.";
+    case "not-shipped-here":
+      return context.name
+        ? `${context.name} does not answer in this channel any more. Mention @Datalayer in a new message to ask the agent shipped here, or ask in a direct message.`
+        : `No agent was shipped to this channel yet. The agent's owner ships one here from Datalayer with this channel's id${context.channelId ? `, ${context.channelId}` : ""}; meanwhile ask in a direct message.`;
     case "no-application":
-      return "No application answers here yet. Run `/datalayer app` to choose one, or ask the owner to set a default.";
+      return "No application answers here yet. Run `/datalayer app` here to choose one, or ask the owner to set a default.";
     case "not-allowed":
-      return "That application is not one this server allows. Run `/datalayer app` to see those it does.";
-    case "direct-only":
-      return "That application answers only in direct messages, not in a channel or a thread.";
+      return "That application is no longer available from Discord in this server. Run `/datalayer app` in a direct message with @Datalayer to see those it allows.";
   }
 }

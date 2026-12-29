@@ -230,14 +230,15 @@ export class FakeHosts {
   uninstalledKeys: string[] = [];
   self: HostSelf = {
     accountUid: "account-1",
+    // Analyst answers in any channel; Writer in direct messages only.
+    anywhere: "deployment-1",
     channels: [],
     uid: "host-1",
     defaultDeployment: "deployment-1",
     deployments: [
-      { appName: "Analyst", kept: true, uid: "deployment-1" },
-      { appName: "Writer", kept: true, uid: "deployment-2" },
+      { agentspecName: "Analyst", alwaysOn: true, uid: "deployment-1" },
+      { agentspecName: "Writer", alwaysOn: true, uid: "deployment-2" },
     ],
-    directOnly: [],
     paused: false,
   };
 

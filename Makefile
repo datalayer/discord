@@ -30,7 +30,10 @@
 #        Solr collection `discord` (src/solr/), PostgreSQL gone: no migrations, no database roles,
 #        DATALAYER_SOLR_* in place of DATABASE_URL; agent-runtimes 1.6.41.
 # 0.1.11: doc links to each channel's own page.
-VERSION ?= 0.1.11
+# 0.1.12: any agent shipped to one channel or to any channel (agent-runtimes 1.14.20's portable hosts:
+#        resolveApplication, the any-channel deployment, not-shipped-here); `/datalayer app` in a direct
+#        message only; hosts at /agents/hosts.
+VERSION ?= 0.1.12
 REGISTRY ?= $(DATALAYER_DOCKER_REGISTRY)
 EXPORT := $(HOME)/.cache/discord-export-$(shell git rev-parse --short HEAD)
 

@@ -16,7 +16,7 @@ import type { DiscordStore } from "./store.js";
  * against the bot's guild list (200 a page, paginated with `after`); from
  * Phase 2 also by the gateway's `GUILD_DELETE` without `unavailable`. Each
  * path marks the installation removed once, revokes it at ai-agents
- * (`DELETE /apps/hosts/self`), and the purge deletes its rows 24 hours later.
+ * (`DELETE /agents/hosts/self`), and the purge deletes its rows 24 hours later.
  * Late queued work of a removed installation is dropped by the worker.
  */
 

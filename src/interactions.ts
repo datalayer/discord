@@ -466,12 +466,13 @@ async function answerOf(
   const data = interaction.data ?? {};
 
   if (interaction.type === AUTOCOMPLETE) {
-    // From the cached allowance list, never a network call.
+    // From the cached allowance list, never a network call. In a channel
+    // only an application shipped to a channel can answer: never one kept
+    // to direct messages.
     const typed = (focusedOf(data.options) ?? "").toLowerCase();
     const allowances = usableAllowances(
       await store.allowances(key.applicationId, key.guildId),
-      key.guildId === DIRECT ? "direct" : "channel",
-    );
+    ).filter((one) => key.guildId === DIRECT || one.scope !== "direct");
     return {
       data: {
         choices: allowances

@@ -22,7 +22,7 @@ import { DiscordRateLimiter } from "../../src/rate-limit.js";
 import { EPHEMERAL } from "../../src/render.js";
 import { MemoryStore } from "../../src/store.js";
 import { Worker } from "../../src/worker.js";
-import { WORDS } from "../../src/words.js";
+import { refusalWords, WORDS } from "../../src/words.js";
 import {
   ALICE,
   APPLICATION,
@@ -527,8 +527,8 @@ describe("/ask end to end (DC-105)", () => {
       channels: [{ deployment: "", id: CHANNEL, state: "deny" }],
     };
     await h.worker.handle(h.job());
-    expect(h.port.bodies("followUp")[0]?.content).toContain(
-      "does not answer in this channel",
+    expect(h.port.bodies("followUp")[0]?.content).toBe(
+      refusalWords("channel-denied"),
     );
     h.hosts.self = { ...h.hosts.self, channels: [] };
     await h.worker.handle(
@@ -540,8 +540,50 @@ describe("/ask end to end (DC-105)", () => {
         n: 904,
       }),
     );
-    expect(h.port.bodies("followUp")[1]?.content).toContain(
-      "not one this server allows",
+    // In a channel, an application other than the one shipped there.
+    expect(h.port.bodies("followUp")[1]?.content).toBe(
+      refusalWords("not-shipped-here", {
+        channelId: CHANNEL,
+        name: "deployment-9",
+      }),
+    );
+    expect(h.agent.started).toHaveLength(0);
+  });
+
+  it("runs in a channel the agent bound to it over the any-channel one, and refuses another named there", async () => {
+    // Analyst answers in any channel; this channel is Writer's.
+    h.hosts.self = {
+      ...h.hosts.self,
+      channels: [{ deployment: "deployment-2", id: CHANNEL, state: "allow" }],
+    };
+    await h.worker.handle(h.job({ n: 905 }));
+    expect(h.agent.started[0]?.applicationId).toBe("deployment-2");
+    await h.worker.handle(
+      h.job({
+        command: {
+          name: "ask",
+          options: { application: "deployment-1", question: "x" },
+        },
+        n: 906,
+      }),
+    );
+    expect(h.port.bodies("followUp").at(-1)?.content).toBe(
+      refusalWords("not-shipped-here", { channelId: CHANNEL, name: "Analyst" }),
+    );
+    expect(h.agent.started).toHaveLength(1);
+  });
+
+  it("refuses an agent that is not always on, though shipped to the channel", async () => {
+    h.hosts.self = {
+      ...h.hosts.self,
+      deployments: h.hosts.self.deployments.map((one) => ({
+        ...one,
+        alwaysOn: one.uid !== "deployment-1",
+      })),
+    };
+    await h.worker.handle(h.job({ n: 907 }));
+    expect(h.port.bodies("followUp").at(-1)?.content).toBe(
+      refusalWords("not-allowed"),
     );
     expect(h.agent.started).toHaveLength(0);
   });
@@ -834,8 +876,8 @@ function wired(answer: (method: string, url: string) => Response | undefined) {
 const EXCHANGED = (API: string) => ({
   access_token: "host-token",
   deployment: {
-    app_name: "Analyst",
-    app_uid: "app-1",
+    agentspec_name: "Analyst",
+    agentspec_uid: "app-1",
     uid: "deployment-1",
     version: 1,
   },
@@ -843,7 +885,7 @@ const EXCHANGED = (API: string) => ({
   expires_in: 900,
   host_uid: "host-1",
   principal_uid: "principal-alice",
-  session_api: { agent: "agent-1", url: `${API}/rt-1/api/v1/apps/sessions` },
+  session_api: { agent: "agent-1", url: `${API}/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions` },
   success: true,
   token_type: "Bearer",
 });
@@ -851,9 +893,9 @@ const EXCHANGED = (API: string) => ({
 const STREAM = (session: string, ...texts: string[]) =>
   new Response(
     [
-      { name: "loop.session", type: "CUSTOM", value: { uid: session } },
+      { name: "agent.session", type: "CUSTOM", value: { uid: session } },
       {
-        name: "loop.turn",
+        name: "agent.turn",
         type: "CUSTOM",
         value: { replayed: false, session, state: "running", turn: "t1" },
       },
@@ -877,11 +919,11 @@ describe("/ask through the real clients (DC-105)", () => {
         return Response.json({ channel_id: CHANNEL, id: original });
       if (url.endsWith("/messages/@original") && method === "PATCH")
         return Response.json({ channel_id: CHANNEL, id: original });
-      if (url.endsWith("/apps/hosts/self/token"))
+      if (url.endsWith("/agents/hosts/self/token"))
         return Response.json(EXCHANGED("https://run1.datalayer.run"));
-      if (url.endsWith("/rt-1/api/v1/apps/sessions"))
+      if (url.endsWith("/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions"))
         return STREAM(session, "Option B ", "is safer.");
-      if (url.endsWith(`/apps/hosts/sessions/${session}`) && method === "PUT")
+      if (url.endsWith(`/agents/hosts/sessions/${session}`) && method === "PUT")
         return Response.json({ success: true });
       if (url.endsWith(`/messages/${original}/threads`))
         return Response.json({ id: original });
@@ -933,11 +975,11 @@ describe("/ask through the real clients (DC-105)", () => {
           );
         return Response.json({ channel_id: CHANNEL, id: original });
       }
-      if (url.endsWith("/apps/hosts/self/token"))
+      if (url.endsWith("/agents/hosts/self/token"))
         return Response.json(EXCHANGED("https://run1.datalayer.run"));
-      if (url.endsWith("/rt-1/api/v1/apps/sessions"))
+      if (url.endsWith("/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions"))
         return STREAM(session, "Option B ", "is safer.");
-      if (url.endsWith(`/apps/hosts/sessions/${session}`))
+      if (url.endsWith(`/agents/hosts/sessions/${session}`))
         return Response.json({ success: true });
       if (url.endsWith(`/messages/${original}/threads`))
         return Response.json({ id: original });

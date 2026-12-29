@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { threadIdOf } from "../../src/domain.js";
+import { DIRECT, threadIdOf } from "../../src/domain.js";
 import type { InteractionJob } from "../../src/interactions.js";
 import { EPHEMERAL } from "../../src/render.js";
-import { WORDS } from "../../src/words.js";
+import { refusalWords, WORDS } from "../../src/words.js";
 import {
   ALICE,
   APPLICATION,
@@ -28,6 +28,14 @@ const THREAD = {
   guildId: GUILD,
   parentId: CHANNEL,
   thread: id(700),
+};
+
+/** The bot's DM with Alice: no server. */
+const DIRECT_KEY = {
+  applicationId: APPLICATION,
+  channelId: id(800),
+  guildId: DIRECT,
+  thread: id(800),
 };
 
 function command(
@@ -98,6 +106,8 @@ describe("/datalayer (DC-104, DC-106)", () => {
     const words = told(h);
     expect(words).toContain("connected to Datalayer");
     expect(words).toContain("Your Datalayer account is linked.");
+    // A thread's channel is its parent's: Analyst answers in any channel.
+    expect(words).toContain("New questions in this channel go to Analyst.");
     expect(words).toContain("You asked 1 question this hour");
     expect(words).toContain(
       "https://datalayer.ai/docs/agents/channels/discord",
@@ -154,13 +164,22 @@ describe("/datalayer (DC-104, DC-106)", () => {
     ).toBeUndefined();
   });
 
-  it("app offers the allowed applications, and a press by its owner switches the thread to a new session", async () => {
-    await h.worker.handle(
-      command(h, "datalayer", "app", {
-        key: THREAD,
-        threadFromOriginal: false,
-      }),
-    );
+  it("app is refused in a channel and its threads, where only the agent shipped there answers", async () => {
+    for (const [n, overrides] of [
+      [930, {}],
+      [931, { key: THREAD, threadFromOriginal: false }],
+    ] as const) {
+      await h.worker.handle(
+        command(h, "datalayer", "app", { ...overrides, id: id(n) }),
+      );
+      expect(told(h)).toBe(WORDS.appInDirect);
+    }
+  });
+
+  it("app in a direct message offers the allowed applications, and a press by its owner switches the conversation to a new session", async () => {
+    await h.store.setLinked(APPLICATION, GUILD, ALICE, true);
+    const inDirect = { key: DIRECT_KEY, threadFromOriginal: false };
+    await h.worker.handle(command(h, "datalayer", "app", inDirect));
     const offer = h.port.bodies("editOriginal").at(-1)!;
     const menu = (
       offer.components?.[0] as {
@@ -178,11 +197,10 @@ describe("/datalayer (DC-104, DC-106)", () => {
     // Someone else's press does nothing but say so.
     await h.worker.handle(
       h.job({
+        ...inDirect,
         command: undefined,
         component: { kind: "app", renderId },
         id: id(905),
-        key: THREAD,
-        threadFromOriginal: false,
         type: 3,
         userId: BOB,
         values: ["deployment-2"],
@@ -191,23 +209,20 @@ describe("/datalayer (DC-104, DC-106)", () => {
     expect(h.port.bodies("followUp").at(-1)?.content).toBe(WORDS.notYours);
     await h.worker.handle(
       h.job({
+        ...inDirect,
         command: undefined,
         component: { kind: "app", renderId },
         id: id(906),
-        key: THREAD,
-        threadFromOriginal: false,
         type: 3,
         values: ["deployment-2"],
       }),
     );
-    expect(await h.store.thread(threadIdOf(THREAD))).toMatchObject({
+    expect(await h.store.thread(threadIdOf(DIRECT_KEY))).toMatchObject({
       generation: 1,
       nextDeploymentUid: "deployment-2",
     });
-    // The next question in the thread runs it, in a new session.
-    await h.worker.handle(
-      h.job({ id: id(907), key: THREAD, threadFromOriginal: false }),
-    );
+    // The next question there runs it, in a new session.
+    await h.worker.handle(h.job({ ...inDirect, id: id(907) }));
     expect(h.agent.started.at(-1)).toMatchObject({
       applicationId: "deployment-2",
     });
@@ -251,7 +266,7 @@ describe("/datalayer (DC-104, DC-106)", () => {
     expect((await h.store.link(APPLICATION, other, BOB))?.linked).toBe(true);
   });
 
-  it("start-over and app are refused to an unlinked person and to anyone but the thread's opener", async () => {
+  it("start-over is refused to an unlinked person and to anyone but the thread's opener", async () => {
     await h.store.saveThread({
       applicationId: APPLICATION,
       channelId: CHANNEL,
@@ -269,15 +284,14 @@ describe("/datalayer (DC-104, DC-106)", () => {
     );
     expect(told(h)).toBe(WORDS.notLinked);
     h.hosts.links.set(BOB, "principal-bob");
-    for (const [n, sub] of [
-      [920, "start-over"],
-      [921, "app"],
-    ] as const) {
-      await h.worker.handle(
-        command(h, "datalayer", sub, { ...inThread, id: id(n), userId: BOB }),
-      );
-      expect(told(h)).toBe(WORDS.notOpener);
-    }
+    await h.worker.handle(
+      command(h, "datalayer", "start-over", {
+        ...inThread,
+        id: id(920),
+        userId: BOB,
+      }),
+    );
+    expect(told(h)).toBe(WORDS.notOpener);
     expect(await h.store.thread(threadIdOf(THREAD))).toMatchObject({
       generation: 0,
       sessionUid: "discord-old",
@@ -368,8 +382,8 @@ describe("/datalayer-admin (DC-106)", () => {
       channel: { id: CHANNEL, state: "deny" },
     });
     await h.worker.handle(h.job({ id: id(915) }));
-    expect(h.port.bodies("followUp").at(-1)?.content).toContain(
-      "does not answer in this channel",
+    expect(h.port.bodies("followUp").at(-1)?.content).toBe(
+      refusalWords("channel-denied"),
     );
   });
 });

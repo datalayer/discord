@@ -410,7 +410,7 @@ describe("POST /discord/interactions (DC-102)", () => {
       GUILD,
       Array.from({ length: 30 }, (_, n) => ({
         applicationId: `deployment-${n}`,
-        channelPolicy: "channels" as const,
+        scope: "anywhere" as const,
         enabled: true,
         name: `Analyst ${n}`,
       })),

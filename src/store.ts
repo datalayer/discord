@@ -103,7 +103,14 @@ export type ComponentRow = Readonly<{
   answeredBy?: string;
 }>;
 
-export type Allowance = AllowanceView;
+/**
+ * An application the installation allows, and where it answers (said on
+ * `/ask application:`'s choices and `/datalayer status`, never what routes a
+ * turn): in any channel @Datalayer is in, in the channels bound to it, or in
+ * direct messages only.
+ */
+export type Allowance = AllowanceView &
+  Readonly<{ scope: "anywhere" | "channels" | "direct" }>;
 
 export interface DiscordStore extends DeliveryClaimStore {
   installation(
