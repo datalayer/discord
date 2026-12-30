@@ -38,7 +38,8 @@
 #        many refused and held by allowed_mentions); a channel a session declared — a mention there is a
 #        turn of that session (src/session-channels.ts). Needs ai-agents with channel posts and Discord
 #        session channels.
-VERSION ?= 0.1.13
+# 0.1.14: brought applications only — no Discord application of the service's own, no DATALAYER_DISCORD_APPLICATION_ID, _PUBLIC_KEY, _BOT_TOKEN or _CLIENT_SECRET.
+VERSION ?= 0.1.14
 REGISTRY ?= $(DATALAYER_DOCKER_REGISTRY)
 EXPORT := $(HOME)/.cache/discord-export-$(shell git rev-parse --short HEAD)
 
