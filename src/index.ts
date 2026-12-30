@@ -44,6 +44,7 @@ import { PLACE_ROUTE, POST_ROUTE, postRoutes } from "./posts.js";
 import { purgeRemoved, reconcile, removeInstallation } from "./removal.js";
 import { createResources } from "./resources.js";
 import { createHttpServer, type Routes } from "./server.js";
+import { SessionChannels } from "./session-channels.js";
 import { TOKEN_LIFETIME_MS, Worker } from "./worker.js";
 
 /**
@@ -264,6 +265,8 @@ if (role === "worker" || role === "all") {
     agent,
     applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
     asPerson,
+    // A channel a session declared: asked at each mention in a server.
+    channels: new SessionChannels(config.DATALAYER_API_URL),
     cipher,
     clock: systemClock,
     hosts,

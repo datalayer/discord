@@ -35,7 +35,9 @@
 #        message only; hosts at /agents/hosts.
 # 0.1.13: an agent posts to a channel on its own — the signed routes /datalayer/deliveries/<host>/post and
 #        /place (one new message in a text channel of the server, the same key posted once, mentions of
-#        many refused and held by allowed_mentions); needs ai-agents with channel posts.
+#        many refused and held by allowed_mentions); a channel a session declared — a mention there is a
+#        turn of that session (src/session-channels.ts). Needs ai-agents with channel posts and Discord
+#        session channels.
 VERSION ?= 0.1.13
 REGISTRY ?= $(DATALAYER_DOCKER_REGISTRY)
 EXPORT := $(HOME)/.cache/discord-export-$(shell git rev-parse --short HEAD)

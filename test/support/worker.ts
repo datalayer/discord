@@ -5,6 +5,7 @@ import {
 } from "@datalayer/agent-runtimes/lib/portable/hosts";
 
 import type { InteractionJob } from "../../src/interactions.js";
+import type { SessionChannelSource } from "../../src/session-channels.js";
 import { MemoryStore, type DiscordStore } from "../../src/store.js";
 import { Worker } from "../../src/worker.js";
 import {
@@ -48,6 +49,7 @@ export function harness(
   store: DiscordStore = new MemoryStore(),
   instance?: string,
   cipher: SecretCipher = testCipher(),
+  channels?: SessionChannelSource,
 ): Harness {
   const clock = new FakeClock();
   const port = new FakePort();
@@ -59,6 +61,7 @@ export function harness(
     agent,
     applicationId: APPLICATION,
     asPerson,
+    ...(channels ? { channels } : {}),
     cipher,
     clock,
     hosts: hosts.client,
@@ -74,6 +77,7 @@ export function harness(
   return {
     agent,
     asPerson,
+    ...(channels ? { channels } : {}),
     cipher,
     clock,
     hosts,

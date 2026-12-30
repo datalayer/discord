@@ -78,6 +78,23 @@ at the post, as `not_in_place`. The logs name the installation, the channel
 and the post (`post.sent`, `post.refused` with the refusal's code), never
 the text.
 
+## A channel in a session
+
+For each mention in a server's channel the worker reads the channel (as it
+did), then asks Datalayer whether a session declared it: `POST
+/api/ai-agents/v1/agents/hosts/self/channels/token` with the installation's
+key, the channel's id (a thread's parent), its name when the read gave it,
+and the author's id and name. One call per mention, none for a direct
+message, a message that does not mention the bot, a paused installation, or
+an author Discord does not say is a member of the server. `404`: the mention
+goes on as before (the author's link, the agent shipped there). `200`: the
+turn is posted to that session with the channel's fifteen-minute credential
+(`channel.turn` in the logs, with the session's address); no thread is bound
+and nothing of it is kept. `4xx` (a paused session, agent or installation):
+the sentence is given once as a reply (`identity.refused`, reason
+`channel`). `5xx`: the job fails and is retried. The turn is claimed and
+charged as any other, its quota counted for the session's address.
+
 ## Roles and health
 
 Every role answers `GET /healthz` (the process answers) and `GET /readyz`

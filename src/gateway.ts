@@ -82,6 +82,12 @@ export type MessageJob = Readonly<{
   channelId: string;
   authorId: string;
   authorName: string;
+  /**
+   * Whether Discord says the author is a member of the server the message
+   * was written in (its `member`, not pending the server's rules): what a
+   * session's channel asks of who writes there.
+   */
+  member?: boolean;
   /** Empty without MESSAGE_CONTENT, but for a mention and a direct message. */
   content: string;
   /** Whether it mentions the bot (a reply to its message with the ping on does). */
@@ -97,6 +103,8 @@ export type GatewayMessage = Readonly<{
   channel_id: string;
   guild_id?: string;
   author: Author;
+  /** The author as a member of the server: present on a server's messages. */
+  member?: Readonly<{ pending?: boolean }> | null;
   content?: string;
   type?: number;
   webhook_id?: string;
@@ -150,6 +158,9 @@ export function messageJob(
     mentioned: mentions(message, botId),
     receivedAt,
     ...(message.guild_id ? { guildId: message.guild_id } : {}),
+    ...(message.guild_id && message.member && message.member.pending !== true
+      ? { member: true }
+      : {}),
     ...(message.message_reference?.message_id
       ? {
           reference: {

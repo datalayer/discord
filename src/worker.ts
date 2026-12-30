@@ -68,6 +68,12 @@ import type {
   Installation,
   ThreadBinding,
 } from "./store.js";
+import {
+  channelRefusal,
+  linkNotice,
+  type LinkedChannel,
+  type SessionChannelSource,
+} from "./session-channels.js";
 import { refusalWords, whoDecides, WORDS } from "./words.js";
 
 /**
@@ -133,6 +139,12 @@ export type WorkerDependencies = Readonly<{
     kind: "session" | "approval",
     target: string,
   ) => Promise<string>;
+  /**
+   * The channels sessions declared (`session-channels.ts`): asked at each
+   * mention in a server's channel, never for a direct message. Absent, no
+   * channel is a session's.
+   */
+  channels?: SessionChannelSource;
   /** This worker process: two copies of one job never both run a turn. */
   instance?: string;
   /** A server Discord says is unknown: removed (`removal.ts`). */
@@ -314,23 +326,56 @@ export class Worker {
         return void (await reply(WORDS.mentionToContinue));
       if (installation.state === "paused")
         return void (await reply(WORDS.paused));
-      const link = await this.#linked(installation, hostKey, job.authorId);
-      if (!link.linked) return void (await reply(WORDS.notLinked));
-
       const base = {
         applicationId: job.applicationId,
         guildId: job.guildId,
       };
       const channel = await port.channel(job.channelId);
+      const inThread = THREAD_TYPES.has(channel.type) && channel.parentId;
+      // A session's channel first: its mention is a turn of that session,
+      // and its author needs no Datalayer account. A thread is asked as
+      // its parent channel, whose name this read does not give.
+      let linked: LinkedChannel | undefined;
+      try {
+        linked = await this.#sessionChannel(
+          job,
+          hostKey,
+          inThread
+            ? { id: inThread }
+            : {
+                id: channel.id,
+                ...(channel.name ? { name: channel.name } : {}),
+              },
+        );
+      } catch (error) {
+        // The channel is a session's, and Datalayer refuses it now (a
+        // paused session, an agent that is not running): said once, and
+        // nothing is asked of another agent in its place. Never resumed
+        // from here.
+        if (!(error instanceof HostRefusedError) || error.status >= 500)
+          throw error;
+        this.deps.logger.audit("identity.refused", {
+          installation: externalIdOf(job.applicationId, job.guildId),
+          reason: "channel",
+          user: job.authorId,
+        });
+        return void (await reply(channelRefusal(error.detail)));
+      }
+      if (!linked) {
+        const link = await this.#linked(installation, hostKey, job.authorId);
+        if (!link.linked) return void (await reply(WORDS.notLinked));
+      }
+
       let key: ThreadKey | undefined;
-      if (THREAD_TYPES.has(channel.type) && channel.parentId)
+      if (inThread)
         key = {
           ...base,
           channelId: channel.id,
-          parentId: channel.parentId,
+          parentId: inThread,
           thread: channel.id,
         };
-      else if (job.reference) {
+      // A session's channel binds no thread: each mention asks Datalayer.
+      else if (job.reference && !linked) {
         // A reply to a bot message: its session, when it has one here.
         const replied: ThreadKey = {
           ...base,
@@ -369,29 +414,26 @@ export class Worker {
         .catch((error: unknown) =>
           this.deps.logger.warn("reaction.not_added", { error }),
         );
+      const asked: InteractionJob = {
+        appPermissions: installation.permissions,
+        asBot: true,
+        command: { name: "ask", options: { question: prompt } },
+        ephemeral: false,
+        id: job.id,
+        key,
+        kind: "interaction",
+        receivedAt: job.receivedAt,
+        replyTo: { channelId: job.channelId, messageId: job.id },
+        threadFromOriginal: false,
+        // No interaction token: a message's turn never uses one.
+        token: cipher.encrypt("", job.id),
+        type: 0,
+        userId: job.authorId,
+        userName: job.authorName,
+      };
       try {
-        await this.#ask(
-          {
-            appPermissions: installation.permissions,
-            asBot: true,
-            command: { name: "ask", options: { question: prompt } },
-            ephemeral: false,
-            id: job.id,
-            key,
-            kind: "interaction",
-            receivedAt: job.receivedAt,
-            replyTo: { channelId: job.channelId, messageId: job.id },
-            threadFromOriginal: false,
-            // No interaction token: a message's turn never uses one.
-            token: cipher.encrypt("", job.id),
-            type: 0,
-            userId: job.authorId,
-            userName: job.authorName,
-          },
-          "",
-          installation,
-          hostKey,
-        );
+        if (linked) await this.#channelTurn(asked, installation, linked);
+        else await this.#ask(asked, "", installation, hostKey);
       } finally {
         await port
           .removeReaction(job.channelId, job.id, WAITING)
@@ -410,6 +452,57 @@ export class Worker {
       }
       throw error;
     }
+  }
+
+  /**
+   * Whether a mention's channel is a session's, asked of Datalayer with the
+   * installation's key: only for a member of the server (Discord's own
+   * `member` on the message; a bot's or a webhook's message never reaches
+   * the worker). `undefined` leaves the mention to the agent shipped there.
+   */
+  async #sessionChannel(
+    job: MessageJob,
+    hostKey: string,
+    channel: Readonly<{ id: string; name?: string }>,
+  ): Promise<LinkedChannel | undefined> {
+    if (!this.deps.channels || !job.guildId || job.member !== true)
+      return undefined;
+    return this.deps.channels.of(hostKey, channel, {
+      id: job.authorId,
+      name: job.authorName,
+    });
+  }
+
+  /**
+   * A mention in a channel a session declared: a turn of that session, said
+   * by its Discord author, who has no Datalayer account. Claimed and
+   * charged as any turn; posted with the channel's own credential, which
+   * resumes nothing, answers no approval and reads no memory.
+   */
+  async #channelTurn(
+    job: InteractionJob,
+    installation: Installation,
+    linked: LinkedChannel,
+  ): Promise<void> {
+    await this.#claimed(
+      job,
+      "",
+      installation,
+      job.key,
+      linked.address,
+      (owner, threadKey) =>
+        this.#turn(job, "", {
+          applicationId: linked.address,
+          channel: linked,
+          guildId: installation.guildId,
+          key: job.key,
+          messageId: job.id,
+          owner,
+          // No Datalayer account speaks: the channel credential names the author.
+          principalUid: "",
+          threadKey,
+        }),
+    );
   }
 
   /**
@@ -775,7 +868,7 @@ export class Worker {
     installation: Installation,
     hostKey: string,
   ): Promise<void> {
-    const { store, port, clock } = this.deps;
+    const { store, port } = this.deps;
     const say = (text: string) => this.#privately(job, token, text);
     if (installation.state === "paused") return say(WORDS.paused);
     const link = await this.#linked(installation, hostKey, job.userId);
@@ -844,12 +937,11 @@ export class Worker {
     // application:`, so one naming another than the one shipped there is
     // refused too. Each refusal names what was asked for, else the
     // channel's id, which the agent's owner ships an agent to.
-    const refused =
-      !resolution.ok
-        ? resolution.refusal
-        : !direct && explicit && explicit !== resolution.applicationId
-          ? ("not-shipped-here" as const)
-          : undefined;
+    const refused = !resolution.ok
+      ? resolution.refusal
+      : !direct && explicit && explicit !== resolution.applicationId
+        ? ("not-shipped-here" as const)
+        : undefined;
     if (refused || !resolution.ok) {
       const shipped =
         (rule?.state === "allow" && rule.deployment) || self.anywhere;
@@ -869,9 +961,38 @@ export class Worker {
       );
     }
 
-    // One turn per thread, claimed insert-first. A second copy of
-    // this very job (another worker) says nothing; another person's prompt
-    // is told what runs. Nothing is charged before the claim.
+    const applicationId = resolution.applicationId;
+    await this.#claimed(job, token, installation, key, applicationId, (owner) =>
+      this.#turn(job, token, {
+        applicationId,
+        binding,
+        guildId: installation.guildId,
+        key,
+        messageId,
+        owner,
+        principalUid: link.principalUid ?? "",
+        threadKey,
+      }),
+    );
+  }
+
+  /**
+   * One turn per thread, claimed insert-first, then charged, then run. A
+   * second copy of this very job (another worker) says nothing; another
+   * person's prompt is told what runs. Nothing is charged before the claim.
+   */
+  async #claimed(
+    job: InteractionJob,
+    token: string,
+    installation: Installation,
+    key: ThreadKey,
+    /** What the quotas count the turn for: an application, or a session's address. */
+    applicationId: string,
+    run: (owner: string, threadKey: string) => Promise<void>,
+  ): Promise<void> {
+    const { store, clock } = this.deps;
+    const say = (text: string) => this.#privately(job, token, text);
+    const threadKey = threadIdOf(key);
     const now = new Date(clock.now());
     const owner = `${job.id}:${this.instance}`;
     const claim = await store.claimTurn(
@@ -887,18 +1008,11 @@ export class Worker {
     try {
       // Quotas are taken once per interaction: a retried job, which
       // the runtime answers from the same turn, is never charged again.
-      const refused = await this.#charge(job, key, installation, resolution);
-      if (refused) return await say(refused);
-      await this.#turn(job, token, {
-        applicationId: resolution.applicationId,
-        binding,
-        guildId: installation.guildId,
-        key,
-        messageId,
-        owner,
-        principalUid: link.principalUid ?? "",
-        threadKey,
+      const refused = await this.#charge(job, key, installation, {
+        applicationId,
       });
+      if (refused) return await say(refused);
+      await run(owner, threadKey);
     } finally {
       await store.releaseTurn(threadKey, owner);
     }
@@ -957,6 +1071,12 @@ export class Worker {
     turn: Readonly<{
       applicationId: string;
       binding?: ThreadBinding;
+      /**
+       * A session's channel: the turn is that session's, posted with the
+       * channel's credential. No thread is bound and no button is shown:
+       * who writes from the channel stops, opens and answers nothing.
+       */
+      channel?: LinkedChannel;
       /** The installation's server (a direct message's key names none). */
       guildId: string;
       key: ThreadKey;
@@ -994,14 +1114,34 @@ export class Worker {
         threadExists: inThread,
         userId: job.userId,
       },
-      // The thread's session, kept on its binding; none for a new
-      // generation, whose session the runtime mints.
-      ...(sameApplication ? { sessionId: turn.binding?.sessionUid } : {}),
+      // The channel's session; else the thread's, kept on its binding;
+      // none for a new generation, whose session the runtime mints.
+      ...(turn.channel
+        ? { sessionId: turn.channel.sessionId }
+        : sameApplication
+          ? { sessionId: turn.binding?.sessionUid }
+          : {}),
     };
     let stream;
     try {
-      stream = await this.deps.agent.startTurn(request);
+      stream = await (turn.channel?.agents ?? this.deps.agent).startTurn(
+        request,
+      );
     } catch (error) {
+      // The runtime holds a channel's credential to its one session: what
+      // it refuses is said in its own sentence.
+      if (
+        turn.channel &&
+        error instanceof HostRefusedError &&
+        error.status < 500
+      ) {
+        logger.audit("identity.refused", {
+          installation: externalIdOf(turn.key.applicationId, turn.guildId),
+          reason: "channel",
+          user: job.userId,
+        });
+        return this.#privately(job, token, channelRefusal(error.detail));
+      }
       if (
         error instanceof HostRefusedError &&
         [401, 403, 404].includes(error.status)
@@ -1028,24 +1168,46 @@ export class Worker {
       threadKey: turn.threadKey,
     };
     // Unshown until the answer is shown here: a `turn.completed` delivery
-    // finishes a turn the worker could not (DC-301).
-    await store.saveThread({ ...bound, unshownSessionUid: stream.sessionId });
+    // finishes a turn the worker could not (DC-301). A session's channel
+    // binds no thread: Datalayer is asked at each mention.
+    if (!turn.channel)
+      await store.saveThread({ ...bound, unshownSessionUid: stream.sessionId });
     await store.setTurnRun(turn.threadKey, turn.owner, stream.sessionId);
     const sessionId = stream.sessionId;
 
-    const stopId = newRenderId();
-    await store.saveComponent({
-      applicationId: turn.key.applicationId,
-      guildId: turn.guildId,
-      kind: "stop",
-      ownerId: job.userId,
-      payload: {
-        applicationId: turn.applicationId,
-        sessionUid: stream.sessionId,
-        threadKey: turn.threadKey,
-      },
-      renderId: stopId,
-    });
+    if (turn.channel) {
+      logger.info("channel.turn", { session: turn.channel.address });
+      // Said once, in the thread of the first mention served through a new
+      // link: the people of the channel learn what their mentions are part of.
+      if (turn.channel.linked)
+        await port
+          .createMessage(turn.key.thread, {
+            allowed_mentions: NO_MENTIONS,
+            content: linkNotice(turn.channel.linked),
+          })
+          .catch((error: unknown) =>
+            logger.warn("channel.notice_failed", {
+              error_name: error instanceof Error ? error.name : "unknown",
+            }),
+          );
+    }
+
+    // Stop is pressed by a linked person, as themselves: not in a
+    // session's channel, whose writers hold no account here.
+    const stopId = turn.channel ? undefined : newRenderId();
+    if (stopId)
+      await store.saveComponent({
+        applicationId: turn.key.applicationId,
+        guildId: turn.guildId,
+        kind: "stop",
+        ownerId: job.userId,
+        payload: {
+          applicationId: turn.applicationId,
+          sessionUid: stream.sessionId,
+          threadKey: turn.threadKey,
+        },
+        renderId: stopId,
+      });
 
     const state = new TurnState();
     const permissions = job.appPermissions;
@@ -1161,7 +1323,7 @@ export class Worker {
       // its status and length, the whole answer once it is checked.
       const body = progressBody(
         state,
-        `dc:stop:${stopId}`,
+        stopId && `dc:stop:${stopId}`,
         flags,
         !job.ephemeral,
       );
@@ -1196,19 +1358,22 @@ export class Worker {
           : { kind: "error", message: WORDS.endedEarly },
       );
     }
-    const openId = newRenderId();
-    await store.saveComponent({
-      applicationId: turn.key.applicationId,
-      guildId: turn.guildId,
-      kind: "open",
-      ownerId: job.userId,
-      payload: {
-        applicationId: turn.applicationId,
-        kind: "session",
-        target: sessionId,
-      },
-      renderId: openId,
-    });
+    // *Open in Datalayer* opens the session for the person who asked: in a
+    // session's channel nobody asked as a Datalayer account.
+    const openId = turn.channel ? undefined : newRenderId();
+    if (openId)
+      await store.saveComponent({
+        applicationId: turn.key.applicationId,
+        guildId: turn.guildId,
+        kind: "open",
+        ownerId: job.userId,
+        payload: {
+          applicationId: turn.applicationId,
+          kind: "session",
+          target: sessionId,
+        },
+        renderId: openId,
+      });
     // A private *Ask Datalayer* answer may be posted in the message's
     // thread by the person who asked, once: never one that holds a secret,
     // nor one that failed or said nothing.
@@ -1249,6 +1414,7 @@ export class Worker {
       askingMode(asking) === "buttons" &&
       !job.ephemeral &&
       !secret &&
+      openId &&
       surface.kind !== "gone"
     ) {
       const askingId = newRenderId();
@@ -1290,7 +1456,7 @@ export class Worker {
       secret,
       surface,
       show,
-      `dc:open:${openId}`,
+      openId && `dc:open:${openId}`,
       postId && `dc:post:${postId}`,
       choiceIds,
     );
@@ -1299,7 +1465,7 @@ export class Worker {
     if (!job.ephemeral && surface.kind !== "gone") await openThread();
     // Shown (or said private): no delivery repeats it. A turn that could
     // show nothing stays unshown for `turn.completed`.
-    if (surface.kind !== "gone")
+    if (surface.kind !== "gone" && !turn.channel)
       await store.saveThread({ ...bound, threadExists: threadStarted });
   }
 
@@ -1330,7 +1496,7 @@ export class Worker {
     secret: boolean,
     surface: Surface,
     show: (body: MessageBody) => Promise<void>,
-    openId: string,
+    openId?: string,
     postId?: string,
     choiceIds?: readonly string[],
   ): Promise<void> {
