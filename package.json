@@ -11,7 +11,7 @@
     "node": ">=22.20.0"
   },
   "config": {
-    "agentRuntimesVersion": "1.14.20"
+    "agentRuntimesVersion": "1.14.26"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -38,7 +38,7 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "@datalayer/agent-runtimes": ">=1.14.20 <2"
+    "@datalayer/agent-runtimes": ">=1.14.26 <2"
   },
   "peerDependenciesMeta": {
     "@datalayer/agent-runtimes": {

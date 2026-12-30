@@ -11,7 +11,11 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 
-import { parseCommands, type CommandDefinition } from "./commands.js";
+import {
+  commandsNamed,
+  parseCommands,
+  type CommandDefinition,
+} from "./commands.js";
 import type {
   ChannelView,
   DiscordPort,
@@ -286,6 +290,8 @@ export async function installCustomApp(
   }
   if (application.id !== request.application_id)
     return { error: CUSTOM_WORDS.notTheApplication, ok: false };
+  // Its name is what it is called where no mention renders: none, no install.
+  if (!application.name) return { error: CUSTOM_WORDS.token, ok: false };
   if (application.verifyKey.toLowerCase() !== request.public_key.toLowerCase())
     return { error: CUSTOM_WORDS.publicKey, ok: false };
   let guilds;
@@ -311,10 +317,11 @@ export async function installCustomApp(
       ok: false,
     };
   try {
+    // Each description names the application by its own name.
     await port.registerCommands(
       token,
       application.id,
-      await dependencies.commands(),
+      commandsNamed(await dependencies.commands(), application.name),
     );
   } catch (error) {
     logger.warn("custom_install.commands_refused", {
@@ -377,9 +384,13 @@ export async function installCustomApp(
     applicationId: application.id,
     botToken: cipher.encrypt(token, customAppData(application.id)),
     createdAt: new Date((dependencies.now ?? Date.now)()),
+    name: application.name,
     publicKey: request.public_key.toLowerCase(),
   });
-  dependencies.keys?.keep(application.id, request.public_key.toLowerCase());
+  dependencies.keys?.keep(application.id, {
+    name: application.name,
+    publicKey: request.public_key.toLowerCase(),
+  });
   logger.info("custom_install.bound", { installation: externalId });
   return {
     hostUid: bound.hostUid,
@@ -466,20 +477,24 @@ export function customInstallRoutes(
   };
 }
 
+/** What the ingress keeps of an application: the key it verifies with, and its name. */
+export type KeptApplication = Readonly<{ name: string; publicKey: string }>;
+
 /**
- * The public key each application's interactions are verified with, as the
- * ingress keeps it: read from the store once, then from memory for
+ * The public key each application's interactions are verified with, and
+ * its name, as the ingress keeps them: read from the store once, then from memory for
  * {@link KEY_TTL_MS} (an application dropped elsewhere is refused within
  * that minute), so a verified interaction costs no store read. An id the
  * store does not know is refused from memory for {@link UNKNOWN_TTL_MS}:
  * unsigned requests for made-up ids do not each reach the store. An
  * application's key never changes (the install checks it against Discord's
- * `verify_key`), so a kept key is never a wrong one.
+ * `verify_key`), so a kept key is never a wrong one; its name is the one
+ * Discord said at its install.
  */
 export class ApplicationKeys {
   readonly #kept = new Map<
     string,
-    Readonly<{ publicKey: string | undefined; until: number }>
+    Readonly<{ app: KeptApplication | undefined; until: number }>
   >();
 
   constructor(
@@ -487,21 +502,30 @@ export class ApplicationKeys {
     readonly now: () => number = Date.now,
   ) {}
 
-  /** The public key of one application, or `undefined` for one nobody brought. */
-  async of(applicationId: string): Promise<string | undefined> {
+  /**
+   * The key and name of one application, or `undefined` for one nobody
+   * brought. An application kept without its name is refused: it is
+   * installed again, which keeps the name and registers its commands anew.
+   */
+  async of(applicationId: string): Promise<KeptApplication | undefined> {
     const kept = this.#kept.get(applicationId);
-    if (kept && kept.until > this.now()) return kept.publicKey;
-    const publicKey = (await this.store.customApp(applicationId))?.publicKey;
-    this.keep(applicationId, publicKey);
-    return publicKey;
+    if (kept && kept.until > this.now()) return kept.app;
+    const stored = await this.store.customApp(applicationId);
+    if (stored && !stored.name)
+      throw new Error(
+        `The Discord application ${applicationId} is kept without its name: install it again.`,
+      );
+    const app = stored && { name: stored.name, publicKey: stored.publicKey };
+    this.keep(applicationId, app);
+    return app;
   }
 
-  /** Keep what the store says of one application: its key, or that it is unknown. */
-  keep(applicationId: string, publicKey: string | undefined): void {
+  /** Keep what the store says of one application: its key and name, or that it is unknown. */
+  keep(applicationId: string, app: KeptApplication | undefined): void {
     this.#kept.delete(applicationId);
     this.#kept.set(applicationId, {
-      publicKey,
-      until: this.now() + (publicKey ? KEY_TTL_MS : UNKNOWN_TTL_MS),
+      app,
+      until: this.now() + (app ? KEY_TTL_MS : UNKNOWN_TTL_MS),
     });
     if (this.#kept.size > KEYS_KEPT)
       this.#kept.delete(this.#kept.keys().next().value!);
@@ -521,8 +545,8 @@ export function customInteractionsRoute(
   return interactionsFor(dependencies, async (request) => {
     const applicationId = request.params?.applicationId ?? "";
     if (!SNOWFLAKE.test(applicationId)) return undefined;
-    const publicKey = await keys.of(applicationId);
-    return publicKey ? { applicationId, publicKey } : undefined;
+    const app = await keys.of(applicationId);
+    return app ? { applicationId, ...app } : undefined;
   });
 }
 

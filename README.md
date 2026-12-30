@@ -108,6 +108,10 @@ In the monorepo, agent-runtimes' `watch:lib` serves `lib/portable`; in a standal
 3. `/datalayer status` shows the connection, your link and the agent. Then `/ask question: Summarize the launch risks` in a channel: the answer comes in a thread started from it.
 4. A second member account, unlinked, should be told privately to link first.
 
+### How an application is named
+
+Every application is one a person brought, under its own name, and what the service says names it: a sentence carries a marker (`SELF` in `src/discord-port.ts`) that becomes the application's own mention (`<@application id>`, which Discord shows as its bot's name and which pings no one) in what is sent, at the port and in what the ingress answers at once. Where no mention renders, the application's name is used, as Discord said it at the install: in each command's description, registered at the install, and in the title of the _Ask Datalayer_ modal. The name is kept with the application; an application renamed at Discord is installed again to carry its new name. No store read is added: the application's id is in hand wherever something is sent, and its name is kept in memory with its public key.
+
 ### Where an agent answers
 
 An agent's owner ships their agent to a server through the application they brought for it, with a scope, as for Slack:

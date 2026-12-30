@@ -52,11 +52,14 @@ export type Installation = Readonly<{
  * A Discord application a person brings for an agent. Its installations are
  * `Installation`s keyed by its application id; this is the application
  * itself: the public key the service
- * verifies its interactions with, and its bot token, encrypted at rest and
- * bound to `custom-app:<application_id>`.
+ * verifies its interactions with, its bot token, encrypted at rest and
+ * bound to `custom-app:<application_id>`, and its name as Discord said it
+ * at the install: what names it where a mention does not render (a modal's
+ * title).
  */
 export type CustomApp = Readonly<{
   applicationId: string;
+  name: string;
   publicKey: string;
   botToken: EncryptedSecret;
   createdAt?: Date;

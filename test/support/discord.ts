@@ -50,6 +50,8 @@ import {
 export const id = (n: number): string => `1${String(n).padStart(17, "0")}`;
 
 export const APPLICATION = id(1);
+/** The name the brought application has at Discord. */
+export const APPLICATION_NAME = "Datalayer Exercise";
 export const GUILD = id(2);
 export const CHANNEL = id(3);
 export const ALICE = id(11);
@@ -480,6 +482,7 @@ export async function broughtApp(
       customAppData(applicationId),
     ),
     createdAt: new Date(0),
+    name: APPLICATION_NAME,
     publicKey,
   });
 }

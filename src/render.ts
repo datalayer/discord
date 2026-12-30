@@ -3,7 +3,7 @@ import {
   type TurnState,
 } from "@datalayer/agent-runtimes/lib/portable/hosts";
 
-import type { MessageBody } from "./discord-port.js";
+import { SELF, selfGrowth, type MessageBody } from "./discord-port.js";
 
 /**
  * Discord messages within Discord's limits (DC-306, DC-307):
@@ -193,7 +193,7 @@ function askingWords(question: Asking): string {
   const prompt = inertMentions(question.prompt.trim());
   const mode = askingMode(question);
   if (mode === "refused")
-    return `${prompt}\n\n-# @Datalayer cannot show this kind of question here: answer it in Datalayer.`;
+    return `${prompt}\n\n-# ${SELF} cannot show this kind of question here: answer it in Datalayer.`;
   const options = question.options ?? [];
   if (mode === "buttons")
     return options.some((one) => one.length > BUTTON_LABEL_LIMIT)
@@ -245,7 +245,8 @@ export function finalBodies(
       ]
     : [asking ? askingWords(asking) : endingWords(state), ...files];
   const text = parts.join("\n\n");
-  const chunks = splitText(text);
+  // Each chunk within the limit once the application's mention is in it.
+  const chunks = splitText(text, CONTENT_LIMIT - selfGrowth(text));
   const choices =
     asking && choiceIds && askingMode(asking) === "buttons"
       ? (asking.options ?? []).map((label, at) => ({

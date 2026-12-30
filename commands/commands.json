@@ -71,24 +71,24 @@
   {
     "name": "datalayer-admin",
     "type": 1,
-    "description": "Administer @Datalayer in this server",
+    "description": "Administer <@app> in this server",
     "integration_types": [0],
     "contexts": [0],
     "default_member_permissions": "32",
     "options": [
       {
         "name": "pause",
-        "description": "Pause @Datalayer in this server",
+        "description": "Pause <@app> in this server",
         "type": 1
       },
       {
         "name": "resume",
-        "description": "Resume @Datalayer in this server",
+        "description": "Resume <@app> in this server",
         "type": 1
       },
       {
         "name": "channel",
-        "description": "Allow or deny @Datalayer in this channel",
+        "description": "Allow or deny <@app> in this channel",
         "type": 1,
         "options": [
           {
@@ -105,7 +105,7 @@
       },
       {
         "name": "notifications",
-        "description": "Quiet or noisy: whether @Datalayer's later posts notify this server",
+        "description": "Quiet or noisy: whether <@app>'s later posts notify this server",
         "type": 1,
         "options": [
           {

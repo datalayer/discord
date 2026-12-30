@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { SELF } from "./discord-port.js";
+
 /**
  * Every application command, one definition (`commands/commands.json`),
  * checked against Discord's limits before it is
@@ -75,4 +77,36 @@ export function parseCommands(value: unknown): CommandDefinition[] {
   if (commands.filter((one) => one.type === 3).length > 5)
     throw new Error("Discord takes at most 5 message commands.");
   return commands;
+}
+
+/** Discord's limit on a command's or an option's description. */
+const DESCRIPTION_LIMIT = 100;
+
+/**
+ * The definitions as one application registers them: each {@link SELF} of a
+ * description is the application's own name (Discord renders no mention in
+ * a description). A description the name makes longer than Discord takes is
+ * refused here, before Discord is asked.
+ */
+export function commandsNamed(
+  commands: readonly CommandDefinition[],
+  name: string,
+): CommandDefinition[] {
+  const named = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(named);
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, one]) => {
+        if (key !== "description" || typeof one !== "string")
+          return [key, named(one)];
+        const description = one.replaceAll(SELF, name);
+        if (description.length > DESCRIPTION_LIMIT)
+          throw new Error(
+            `A command's description is longer than ${DESCRIPTION_LIMIT} characters with the application's name: ${description}`,
+          );
+        return [key, description];
+      }),
+    );
+  };
+  return named(commands) as CommandDefinition[];
 }

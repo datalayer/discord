@@ -4,7 +4,7 @@ import {
   type ApprovalPresentation,
 } from "@datalayer/agent-runtimes/lib/portable/hosts";
 
-import type { MessageBody } from "./discord-port.js";
+import { SELF, selfGrowth, type MessageBody } from "./discord-port.js";
 
 import {
   CONTENT_LIMIT,
@@ -49,7 +49,7 @@ export const REJECT_LABEL = "Reject";
 export function shownFields(
   presentation: ApprovalPresentation,
 ): Array<{ label: string; value: string }> {
-  const typed = renderApproval(presentation);
+  const typed = renderApproval(presentation, SELF);
   if (typed.fields.length > 0) return [...typed.fields];
   if (presentation.fields.length > 0)
     return presentation.fields.map(({ label, value }) => ({ label, value }));
@@ -137,7 +137,7 @@ export function approvalCard(
 ): ApprovalCard {
   const app = context.appName || "Your application";
   const headline = `**${escapeMarkdown(app)}** wants to ${ACTION_WORDS[presentation.action_class]}: ${escapeMarkdown(presentation.tool_name)}`;
-  const typed = renderApproval(presentation);
+  const typed = renderApproval(presentation, SELF);
   const descriptions = embedsOf(shownFields(presentation));
   const offersDecision =
     descriptions !== undefined && hostMayDecide(presentation) && typed.complete;
@@ -159,8 +159,13 @@ export function approvalCard(
           : ["It is decided in Datalayer."]),
       );
   }
-  const reasons = [...new Set(why)].map((one) => `-# ${escapeMarkdown(one)}`);
-  const content = [headline, ...reasons].join("\n").slice(0, CONTENT_LIMIT);
+  // Escaped but for the application's own mention, which the port fills.
+  const reasons = [...new Set(why)].map(
+    (one) => `-# ${one.split(SELF).map(escapeMarkdown).join(SELF)}`,
+  );
+  const whole = [headline, ...reasons].join("\n");
+  // Within the limit once the application's mention is in it.
+  const content = whole.slice(0, CONTENT_LIMIT - selfGrowth(whole));
   return {
     body: {
       allowed_mentions: NO_MENTIONS,

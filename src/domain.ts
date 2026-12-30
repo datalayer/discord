@@ -4,6 +4,8 @@ import {
   type Place,
 } from "@datalayer/agent-runtimes/lib/portable/hosts";
 
+import { SELF } from "./discord-port.js";
+
 /**
  * What is Discord's own in a turn: the thread
  * key, the installation's external id, the place sent to Datalayer and the
@@ -105,10 +107,15 @@ export function targetOf(turn: DiscordTurn): Record<string, unknown> {
   };
 }
 
+/**
+ * What a server no agent is connected to is told: the application is in the
+ * server, and its owner connects it to an agent from a terminal.
+ */
+export const NOT_CONNECTED = `This server is not connected to Datalayer. The owner of an agent connects ${SELF} to it with \`agent channels discord install\`.`;
+
 /** The `HostShape` injected into the shared agent client. */
 export const discordShape: HostShape<DiscordTurn> = {
-  notBound:
-    "This server is not connected to Datalayer. An owner adds @Datalayer from Ship → Discord in Datalayer.",
+  notBound: NOT_CONNECTED,
   placeOf: (request) => placeOf(request.provenance.key),
   // On the turn itself: where it was asked, at most 1 KiB.
   provenanceOf: (request) => ({

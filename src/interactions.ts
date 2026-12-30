@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 
+import { asSelf, SELF } from "./discord-port.js";
 import { DIRECT, externalIdOf, type ThreadKey } from "./domain.js";
 import { EPHEMERAL, NO_MENTIONS } from "./render.js";
 import type { DiscordJob } from "./resources.js";
@@ -210,11 +211,17 @@ const inline = (content: string) => ({
   type: RESPONSE.message,
 });
 
+/** What the message command's modal asks: a label names no one (45 characters at most). */
+export const ASK_MESSAGE_LABEL = "What should it do with this message?";
+
+/** The message command's modal title: the application's own name, within Discord's 45 characters. */
+export const askMessageTitle = (name: string): string =>
+  `Ask ${name}`.slice(0, 45);
+
 /** What the ingress says when the request could not be kept. */
 export const NOT_TAKEN =
   "Datalayer could not take this request just now. Nothing was sent: try again in a moment.";
-export const UNKNOWN_COMPONENT =
-  "This button is not one @Datalayer knows. Nothing was done.";
+export const UNKNOWN_COMPONENT = `This button is not one ${SELF} knows. Nothing was done.`;
 
 function optionsOf(
   options: readonly {
@@ -327,9 +334,11 @@ export type InteractionDependencies = Readonly<{
   now?: () => number;
 }>;
 
-/** Which application an interactions request is for, and the key it is verified with. */
+/** Which application an interactions request is for, its name, and the key it is verified with. */
 export type InteractionApplication = Readonly<{
   applicationId: string;
+  /** The application's own name: what a modal's title says, where no mention renders. */
+  name: string;
   publicKey: string;
 }>;
 
@@ -359,7 +368,13 @@ export function interactionsFor(
     }
     const send = (status: number, body?: unknown) => {
       response.writeHead(status, { "content-type": "application/json" });
-      response.end(body === undefined ? undefined : JSON.stringify(body));
+      // What is said at once names the application it is said by: its id
+      // is the path's, already in hand.
+      response.end(
+        body === undefined
+          ? undefined
+          : asSelf(JSON.stringify(body), application.applicationId),
+      );
     };
     let rawBody: Buffer;
     try {
@@ -387,7 +402,7 @@ export function interactionsFor(
     if (parsed.type === PING) return send(200, { type: RESPONSE.pong });
     if (parsed.application_id !== application.applicationId)
       return send(400, { error: "another application's interaction" });
-    send(200, await answerOf(parsed, dependencies, now));
+    send(200, await answerOf(parsed, dependencies, now, application.name));
   };
 }
 
@@ -449,6 +464,8 @@ async function answerOf(
   interaction: Interaction,
   dependencies: InteractionDependencies,
   now: () => number,
+  /** The application's own name, for a modal's title. */
+  name: string,
 ): Promise<unknown> {
   const { store } = dependencies;
   const { key, threadFromOriginal } = keyOf(interaction);
@@ -509,7 +526,7 @@ async function answerOf(
             components: [
               {
                 custom_id: "question",
-                label: "What should Datalayer do with this message?",
+                label: ASK_MESSAGE_LABEL,
                 max_length: 4000,
                 min_length: 1,
                 placeholder: "Summarize it, answer it, check it…",
@@ -522,7 +539,7 @@ async function answerOf(
           },
         ],
         custom_id: `dc:ask-message:${renderId}`,
-        title: "Ask Datalayer",
+        title: askMessageTitle(name),
       },
       type: RESPONSE.modal,
     };
@@ -547,7 +564,7 @@ async function answerOf(
       command.name !== "datalayer" &&
       command.name !== "datalayer-admin"
     )
-      return inline("This command is not one @Datalayer knows.");
+      return inline(`This command is not one ${SELF} knows.`);
     answer = {
       data: ephemeral ? { flags: EPHEMERAL } : {},
       type: RESPONSE.deferredMessage,
@@ -607,7 +624,7 @@ async function answerOf(
       answer = { type: RESPONSE.deferredUpdate };
     }
   } else {
-    return inline("This kind of request is not one @Datalayer answers.");
+    return inline(`This kind of request is not one ${SELF} answers.`);
   }
 
   const job: InteractionJob = {

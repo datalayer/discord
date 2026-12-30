@@ -8,6 +8,34 @@ import type { DiscordRateLimiter } from "./rate-limit.js";
  * worker speaks to this port only; tests give it a fake.
  */
 
+/**
+ * How a sentence names the application it is said by. Every application is
+ * one a person brought, under its own name: the port puts the application's
+ * own mention here ({@link asSelf}), which Discord shows as its bot's name
+ * and which pings no one. No Discord id has a letter, so the marker is
+ * nobody's mention.
+ */
+export const SELF = "<@app>";
+
+/**
+ * What is sent, as JSON, each {@link SELF} in it the mention of the
+ * application's own bot: a bot's user id is its application's id. One scan
+ * of what is sent anyway; nothing is read.
+ */
+export function asSelf(json: string, applicationId: string): string {
+  return json.includes(SELF)
+    ? json.replaceAll(SELF, `<@${applicationId}>`)
+    : json;
+}
+
+/**
+ * How many characters longer a text is once sent: a mention is at most 23
+ * characters (`<@`, a 20-digit id, `>`). What is cut to one of Discord's
+ * limits leaves this room.
+ */
+export const selfGrowth = (text: string): number =>
+  (text.split(SELF).length - 1) * (23 - SELF.length);
+
 /** A message as the service sends it: content, components, flags, mentions. */
 export type MessageBody = Readonly<{
   content?: string;
@@ -127,7 +155,9 @@ export class HttpDiscordPort implements DiscordPort {
       const response = await this.fetchImplementation(`${API}${path}`, {
         body:
           init.form ??
-          (init.body === undefined ? undefined : JSON.stringify(init.body)),
+          (init.body === undefined
+            ? undefined
+            : asSelf(JSON.stringify(init.body), this.settings.applicationId)),
         headers,
         method,
       });

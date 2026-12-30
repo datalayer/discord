@@ -5,6 +5,7 @@ import {
   type AgentClient,
 } from "@datalayer/agent-runtimes/lib/portable/hosts";
 
+import { SELF } from "./discord-port.js";
 import { discordShape, type DiscordTurn } from "./domain.js";
 
 /**
@@ -41,7 +42,7 @@ export type LinkedChannel = Readonly<{
 export function linkNotice(linked: { agent: string; by: string }): string {
   const agent = linked.agent ? ` of ${linked.agent}` : "";
   const by = linked.by ? ` Linked by ${linked.by}.` : "";
-  return `This channel is linked to a Datalayer session${agent}: mentions of @Datalayer here are part of it.${by}`;
+  return `This channel is linked to a Datalayer session${agent}: mentions of ${SELF} here are part of it.${by}`;
 }
 
 /** What is said when Datalayer does not let a message into the channel's session. */

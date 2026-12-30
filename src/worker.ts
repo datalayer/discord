@@ -35,6 +35,7 @@ import {
   DiscordError,
   type DiscordPort,
   type MessageBody,
+  SELF,
 } from "./discord-port.js";
 import {
   DIRECT,
@@ -268,7 +269,7 @@ export class Worker {
         return await this.#askMessage(job, token, installation, hostKey);
       if (job.command?.name === "datalayer-admin")
         return await this.#admin(job, token, installation, hostKey);
-      return await say("This request is not one @Datalayer answers yet.");
+      return await say(`This request is not one ${SELF} answers yet.`);
     } catch (error) {
       if (error instanceof DiscordError && error.code === UNKNOWN_GUILD) {
         await this.deps.removed?.(job.key.applicationId, job.key.guildId);
@@ -1059,6 +1060,7 @@ export class Worker {
         scope: taken.entry.scope,
       },
       "this server",
+      SELF,
     );
   }
 
@@ -1658,7 +1660,7 @@ export class Worker {
           thread?.deploymentUid
             ? `This thread runs ${name(thread.deploymentUid)}.`
             : rule?.state === "deny"
-              ? "@Datalayer is turned off in this channel."
+              ? `${SELF} is turned off in this channel.`
               : shipped
                 ? `New questions in this channel go to ${name(shipped)}.`
                 : `No agent was shipped to this channel (id ${place.id}) yet.`,
@@ -1673,7 +1675,7 @@ export class Worker {
       // started over inside its thread.
       if (sub === "app" && !isDirect(job.key)) return say(WORDS.appInDirect);
       if (job.threadFromOriginal)
-        return say("Start over works inside a thread @Datalayer answers in.");
+        return say(`Start over works inside a thread ${SELF} answers in.`);
       const threadKey = threadIdOf(job.key);
       // Only an authorized person starts over or switches: linked,
       // and the thread's opener while one is recorded.
@@ -1755,7 +1757,7 @@ export class Worker {
       });
       return;
     }
-    return say("This command is not one @Datalayer knows.");
+    return say(`This command is not one ${SELF} knows.`);
   }
 
   /**
@@ -1785,7 +1787,7 @@ export class Worker {
           : sub === "channel" && (state === "allow" || state === "deny")
             ? { channel: { id: place.id, state } }
             : undefined;
-    if (!change) return say("This command is not one @Datalayer knows.");
+    if (!change) return say(`This command is not one ${SELF} knows.`);
     try {
       const answered = await this.deps.hosts.admin(hostKey, job.userId, change);
       if (change.paused !== undefined)
@@ -1819,12 +1821,12 @@ export class Worker {
     });
     return say(
       sub === "pause"
-        ? "@Datalayer is paused in this server: it answers nothing until `/datalayer-admin resume`."
+        ? `${SELF} is paused in this server: it answers nothing until \`/datalayer-admin resume\`.`
         : sub === "resume"
-          ? "@Datalayer answers again in this server."
+          ? `${SELF} answers again in this server.`
           : change.channel?.state === "deny"
-            ? "@Datalayer no longer answers in this channel or its threads."
-            : "@Datalayer answers in this channel and its threads.",
+            ? `${SELF} no longer answers in this channel or its threads.`
+            : `${SELF} answers in this channel and its threads.`,
     );
   }
 
@@ -1843,7 +1845,7 @@ export class Worker {
     const say = (text: string) => this.#privately(job, token, text);
     const mode = job.command?.options.mode;
     if (mode !== "quiet" && mode !== "noisy")
-      return say("This command is not one @Datalayer knows.");
+      return say(`This command is not one ${SELF} knows.`);
     const external = externalIdOf(
       installation.applicationId,
       installation.guildId,
@@ -1870,8 +1872,8 @@ export class Worker {
     });
     return say(
       mode === "quiet"
-        ? "@Datalayer's later posts in this server notify no one. A person a decision waits on is still notified."
-        : "@Datalayer's later posts in this server notify as any message does. It still pings no one but a person a decision waits on.",
+        ? `${SELF}'s later posts in this server notify no one. A person a decision waits on is still notified.`
+        : `${SELF}'s later posts in this server notify as any message does. It still pings no one but a person a decision waits on.`,
     );
   }
 

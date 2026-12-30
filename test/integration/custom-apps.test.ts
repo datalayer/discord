@@ -155,6 +155,8 @@ describe("installing a custom Discord application from the Ship card", () => {
     ).toBe("dlhk_test_1");
     const app = await deps.store.customApp(CUSTOM);
     expect(app?.publicKey).toBe(KEY.publicKey);
+    // Its name as Discord says it: what names it where no mention renders.
+    expect(app?.name).toBe("Acme Bot");
     expect(deps.cipher.decrypt(app!.botToken, customAppData(CUSTOM))).toBe(
       TOKEN,
     );
@@ -452,12 +454,18 @@ describe("the custom application routes", () => {
     // Discord's check of the endpoint before the install: unknown.
     expect(await keys.of(CUSTOM)).toBeUndefined();
     await installCustomApp({ ...deps, keys }, request());
-    expect(await keys.of(CUSTOM)).toBe(KEY.publicKey);
+    expect(await keys.of(CUSTOM)).toEqual({
+      name: "Acme Bot",
+      publicKey: KEY.publicKey,
+    });
     expect(reads).toEqual([CUSTOM]);
     // Made-up ids past the bound push the oldest out: memory stays bounded.
     for (let n = 0; n < KEYS_KEPT; n += 1)
       keys.keep(id(100_000 + n), undefined);
-    expect(await keys.of(CUSTOM)).toBe(KEY.publicKey);
+    expect(await keys.of(CUSTOM)).toEqual({
+      name: "Acme Bot",
+      publicKey: KEY.publicKey,
+    });
     expect(reads).toEqual([CUSTOM, CUSTOM]);
   });
 });

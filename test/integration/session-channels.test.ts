@@ -319,7 +319,7 @@ describe("a mention in a channel a session declared", () => {
     channels.first = { agent: "Desk", by: "Alice" };
     await h.worker.handle(mention());
     const notice =
-      "This channel is linked to a Datalayer session of Desk: mentions of @Datalayer here are part of it. Linked by Alice.";
+      "This channel is linked to a Datalayer session of Desk: mentions of <@app> here are part of it. Linked by Alice.";
     const noticed = () =>
       h.port.calls.filter(
         (call) =>

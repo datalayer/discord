@@ -12,6 +12,7 @@ import {
   UNKNOWN_COMPONENT,
   type InteractionJob,
 } from "../../src/interactions.js";
+import { asSelf } from "../../src/discord-port.js";
 import { EPHEMERAL } from "../../src/render.js";
 import type { DiscordJob } from "../../src/resources.js";
 import { MemoryStore } from "../../src/store.js";
@@ -399,7 +400,8 @@ describe("POST /discord/interactions/<application id> (DC-102)", () => {
     const unknown = (await (
       await press("dc:delete-all:abcdefghijkl", 913)
     ).json()) as { data: { content: string } };
-    expect(unknown.data.content).toBe(UNKNOWN_COMPONENT);
+    // Said by the application, under its own mention.
+    expect(unknown.data.content).toBe(asSelf(UNKNOWN_COMPONENT, APPLICATION));
     expect(
       queue.jobs.map((job) => (job as InteractionJob).component?.kind),
     ).toEqual(["stop", "show", "open"]);

@@ -292,6 +292,7 @@ export class SolrDiscordStore implements DiscordStore {
             applicationId: app.applicationId,
             botToken: app.botToken,
             createdAt,
+            name: app.name,
             publicKey: app.publicKey,
           },
         };
