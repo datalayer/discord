@@ -62,14 +62,6 @@ export class DiscordError extends Error {
   }
 }
 
-/** What the bot authorization's token response says: the guild is read here. */
-export type BotAuthorization = Readonly<{
-  guild?: Readonly<{ id: string; name?: string }>;
-  permissions?: string;
-  scope: string;
-  userId?: string;
-}>;
-
 export interface DiscordPort {
   original(token: string): Promise<SentMessage>;
   editOriginal(token: string, body: MessageBody): Promise<SentMessage>;
@@ -104,8 +96,6 @@ export interface DiscordPort {
   ): Promise<void>;
   /** One page of the bot's guilds, after a guild id: at most 200. */
   botGuilds(after?: string): Promise<Array<{ id: string }>>;
-  /** The OAuth2 code exchange of an install. */
-  authorize(code: string, redirectUri: string): Promise<BotAuthorization>;
 }
 
 const API = "https://discord.com/api/v10";
@@ -116,7 +106,6 @@ export class HttpDiscordPort implements DiscordPort {
     readonly settings: Readonly<{
       applicationId: string;
       botToken: string;
-      clientSecret: string;
     }>,
     readonly limiter: DiscordRateLimiter,
     readonly fetchImplementation: typeof fetch = fetch,
@@ -289,26 +278,5 @@ export class HttpDiscordPort implements DiscordPort {
       "users:@me:guilds",
       { bot: true },
     );
-  }
-
-  async authorize(code: string, redirectUri: string) {
-    const answered = await this.#call<{
-      scope: string;
-      guild?: { id: string; name?: string };
-      permissions?: string;
-    }>("POST", "/oauth2/token", "oauth2:token", {
-      form: new URLSearchParams({
-        client_id: this.settings.applicationId,
-        client_secret: this.settings.clientSecret,
-        code,
-        grant_type: "authorization_code",
-        redirect_uri: redirectUri,
-      }),
-    });
-    return {
-      scope: answered.scope,
-      ...(answered.guild ? { guild: answered.guild } : {}),
-      ...(answered.permissions ? { permissions: answered.permissions } : {}),
-    };
   }
 }

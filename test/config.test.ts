@@ -16,10 +16,6 @@ describe("the configuration (DC-008)", () => {
   });
 
   it.each([
-    "DATALAYER_DISCORD_APPLICATION_ID",
-    "DATALAYER_DISCORD_PUBLIC_KEY",
-    "DATALAYER_DISCORD_BOT_TOKEN",
-    "DATALAYER_DISCORD_CLIENT_SECRET",
     "DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY",
     "DATALAYER_DISCORD_APP_URL",
     "DATALAYER_API_URL",
@@ -30,18 +26,29 @@ describe("the configuration (DC-008)", () => {
     delete environment[name];
     expect(() => readConfig(environment)).toThrow(
       new RegExp(
-        `^@Datalayer for Discord cannot start:\\n(.*\\n)*${name}: missing`,
+        `^Datalayer for Discord cannot start:\\n(.*\\n)*${name}: missing`,
       ),
     );
   });
 
-  it("refuses a malformed id, key or address by name, with what it should be", () => {
-    expect(() =>
-      readConfig({ ...ENVIRONMENT, DATALAYER_DISCORD_APPLICATION_ID: "app" }),
-    ).toThrow(/DATALAYER_DISCORD_APPLICATION_ID: a Discord id/);
-    expect(() =>
-      readConfig({ ...ENVIRONMENT, DATALAYER_DISCORD_PUBLIC_KEY: "ABC" }),
-    ).toThrow(/DATALAYER_DISCORD_PUBLIC_KEY: 64 lowercase hex characters/);
+  it("holds no Discord application: its id, public key, bot token and client secret are not settings", () => {
+    for (const name of [
+      "DATALAYER_DISCORD_APPLICATION_ID",
+      "DATALAYER_DISCORD_PUBLIC_KEY",
+      "DATALAYER_DISCORD_BOT_TOKEN",
+      "DATALAYER_DISCORD_CLIENT_SECRET",
+      "DATALAYER_DISCORD_GUILD_ID",
+    ]) {
+      expect(SETTINGS).not.toContain(name);
+      expect(ENVIRONMENT).not.toHaveProperty(name);
+      // Set by an old chart, it is read by nothing.
+      expect(
+        readConfig({ ...ENVIRONMENT, [name]: "left-over" }),
+      ).not.toHaveProperty(name);
+    }
+  });
+
+  it("refuses a malformed address by name", () => {
     expect(() =>
       readConfig({
         ...ENVIRONMENT,

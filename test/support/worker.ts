@@ -59,7 +59,6 @@ export function harness(
   const asPerson = new FakeAsPerson();
   const worker = new Worker({
     agent,
-    applicationId: APPLICATION,
     asPerson,
     ...(channels ? { channels } : {}),
     cipher,

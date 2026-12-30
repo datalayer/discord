@@ -49,10 +49,9 @@ export type Installation = Readonly<{
 }>;
 
 /**
- * A Discord application the person brings (decided 28 October 2026): their
- * own application, installed from a Datalayer application's Ship tab. Its
- * installations are `Installation`s like any (keyed by its application id);
- * this is what only a custom application has: the public key the service
+ * A Discord application a person brings for an agent. Its installations are
+ * `Installation`s keyed by its application id; this is the application
+ * itself: the public key the service
  * verifies its interactions with, and its bot token, encrypted at rest and
  * bound to `custom-app:<application_id>`.
  */
@@ -249,15 +248,6 @@ export interface DiscordStore extends DeliveryClaimStore {
    * job, kept 14 days when dead, keeps no spent token). How many.
    */
   dropSpentTokens(before: Date): Promise<number>;
-
-  /** Keep an install's state nonce, with its encrypted bind code, until it expires. */
-  saveState(
-    nonce: string,
-    bindCode: EncryptedSecret,
-    expiresAt: Date,
-  ): Promise<void>;
-  /** Spend a state nonce once: its bind code, or `undefined` when unknown, spent or expired. */
-  spendState(nonce: string, now: Date): Promise<EncryptedSecret | undefined>;
 }
 
 export class MemoryStore implements DiscordStore {
@@ -277,10 +267,6 @@ export class MemoryStore implements DiscordStore {
   >();
   readonly #components = new Map<string, ComponentRow>();
   readonly #allowances = new Map<string, Allowance[]>();
-  readonly #states = new Map<
-    string,
-    { bindCode: EncryptedSecret; expiresAt: Date }
-  >();
   readonly #claims = new Set<string>();
 
   async installation(applicationId: string, guildId: string) {
@@ -597,16 +583,6 @@ export class MemoryStore implements DiscordStore {
   async dropSpentTokens() {
     // The memory queue's jobs live in process memory and end with it.
     return 0;
-  }
-
-  async saveState(nonce: string, bindCode: EncryptedSecret, expiresAt: Date) {
-    this.#states.set(nonce, { bindCode, expiresAt });
-  }
-
-  async spendState(nonce: string, now: Date) {
-    const state = this.#states.get(nonce);
-    this.#states.delete(nonce);
-    return state && state.expiresAt > now ? state.bindCode : undefined;
   }
 
   async claimEvent(id: string) {

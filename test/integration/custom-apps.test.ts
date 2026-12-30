@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { CommandDefinition } from "../../src/commands.js";
 import {
+  ApplicationKeys,
   ApplicationPorts,
   CUSTOM_INSTALL_PATH,
   CUSTOM_INTERACTIONS_ROUTE,
@@ -12,13 +13,16 @@ import {
   customInstallRoutes,
   customInteractionsRoute,
   installCustomApp,
+  KEY_TTL_MS,
+  KEYS_KEPT,
+  UNKNOWN_TTL_MS,
   type DiscordAppPort,
   type RunningGateway,
 } from "../../src/custom-apps.js";
 import { permissionsInteger } from "../../src/permissions.js";
 import { MemoryStore, customAppData } from "../../src/store.js";
 import {
-  APPLICATION,
+  broughtApp,
   FakeHosts,
   FakePort,
   GUILD,
@@ -30,8 +34,8 @@ import {
 } from "../support/discord.js";
 
 /**
- * A Discord application the person brings (decided 28 October 2026):
- * installed from the Ship card with its id, public key and bot token, the
+ * A Discord application a person brings for an agent, the only kind the
+ * service answers as: installed with its id, public key and bot token, the
  * server found among the bot's guilds, the commands registered on it, bound
  * at Datalayer as a custom installation; its interactions verified with its
  * own key at /discord/interactions/<id>; posted as its own bot; its gateway
@@ -322,31 +326,160 @@ describe("the custom application routes", () => {
     expect((await post(id(42), KEY.sign(at, body))).status).toBe(404);
     expect((await post("not-an-id", KEY.sign(at, body))).status).toBe(404);
   });
+  /** Two applications brought, each with its own key, served on one socket; the store's reads counted. */
+  async function two(now = () => Date.UTC(2026, 9, 28, 10)) {
+    const deps = dependencies();
+    const other = id(9);
+    const otherKey = signingKey();
+    await broughtApp(deps.store, deps.cipher, KEY.publicKey, CUSTOM);
+    await broughtApp(deps.store, deps.cipher, otherKey.publicKey, other);
+    const reads: string[] = [];
+    const jobs: unknown[] = [];
+    const keys = new ApplicationKeys(
+      {
+        customApp: async (applicationId) => {
+          reads.push(applicationId);
+          return deps.store.customApp(applicationId);
+        },
+      },
+      now,
+    );
+    const served = await serve({
+      [`POST ${CUSTOM_INTERACTIONS_ROUTE}`]: customInteractionsRoute(
+        {
+          cipher: deps.cipher,
+          hosts: deps.hosts,
+          logger: deps.logger,
+          now,
+          queue: {
+            enqueue: async (job: unknown) => {
+              jobs.push(job);
+              return true;
+            },
+          } as never,
+          store: deps.store,
+        },
+        keys,
+      ),
+    });
+    close = served.close;
+    const ask = (applicationId: string, n: number) =>
+      JSON.stringify({
+        application_id: applicationId,
+        channel: { id: id(3), type: 0 },
+        data: { name: "datalayer", type: 1 },
+        guild_id: GUILD,
+        id: id(n),
+        member: { user: { id: id(11), username: "alice" } },
+        token: "interaction-token-for-tests",
+        type: 2,
+        version: 1,
+      });
+    const post = (
+      applicationId: string,
+      body: string,
+      key: { sign(at: string, body: string): string },
+    ) => {
+      const at = String(Math.floor(now() / 1000));
+      return fetch(`${served.url}/discord/interactions/${applicationId}`, {
+        body,
+        headers: {
+          "content-type": "application/json",
+          "x-signature-ed25519": key.sign(at, body),
+          "x-signature-timestamp": at,
+        },
+        method: "POST",
+      });
+    };
+    return { ask, deps, jobs, keys, other, otherKey, post, reads };
+  }
+
+  it("accepts an interaction only under the public key of the application in the path: another brought application's key, and another application's interaction, are refused", async () => {
+    const { ask, jobs, other, otherKey, post } = await two();
+    // Each application's own key at its own endpoint.
+    expect((await post(CUSTOM, ask(CUSTOM, 901), KEY)).status).toBe(200);
+    expect((await post(other, ask(other, 902), otherKey)).status).toBe(200);
+    expect(jobs).toHaveLength(2);
+    // A valid signature of another application the service knows: 401.
+    expect((await post(CUSTOM, ask(CUSTOM, 903), otherKey)).status).toBe(401);
+    expect((await post(other, ask(other, 904), KEY)).status).toBe(401);
+    // Signed with the path's key, but naming the other application: 400.
+    expect((await post(CUSTOM, ask(other, 905), KEY)).status).toBe(400);
+    // A key nobody brought.
+    expect((await post(CUSTOM, ask(CUSTOM, 906), signingKey())).status).toBe(
+      401,
+    );
+    expect(jobs).toHaveLength(2);
+  });
+
+  it("reads an application's key from the store once, then from memory: a verified interaction costs no store read; an unknown id is refused from memory, before its body is read", async () => {
+    let now = Date.UTC(2026, 9, 28, 10);
+    const { ask, deps, jobs, post, reads } = await two(() => now);
+    for (const n of [911, 912, 913])
+      expect((await post(CUSTOM, ask(CUSTOM, n), KEY)).status).toBe(200);
+    expect(reads).toEqual([CUSTOM]);
+    expect(jobs).toHaveLength(3);
+    // An id nobody brought, validly signed by a known application's key
+    // and far past the body limit: 404 each time, one store read in all.
+    const unknown = id(42);
+    for (const n of [921, 922, 923])
+      expect((await post(unknown, ask(unknown, n), KEY)).status).toBe(404);
+    expect((await post(unknown, "x".repeat(512 * 1024), KEY)).status).toBe(404);
+    expect(reads).toEqual([CUSTOM, unknown]);
+    expect((await post("not-an-id", ask(CUSTOM, 924), KEY)).status).toBe(404);
+    expect(reads).toEqual([CUSTOM, unknown]);
+    expect(jobs).toHaveLength(3);
+    // Asked again once the unknown's few seconds passed.
+    now += UNKNOWN_TTL_MS;
+    expect((await post(unknown, ask(unknown, 925), KEY)).status).toBe(404);
+    expect(reads).toEqual([CUSTOM, unknown, unknown]);
+    // The application dropped (its installation ended): refused within a minute.
+    await deps.store.deleteCustomApp(CUSTOM);
+    now += KEY_TTL_MS;
+    expect((await post(CUSTOM, ask(CUSTOM, 926), KEY)).status).toBe(404);
+    expect(jobs).toHaveLength(3);
+  });
+
+  it("answers the PING of an application just installed though its id was asked before, and keeps a bounded number of ids", async () => {
+    const deps = dependencies();
+    const reads: string[] = [];
+    const keys = new ApplicationKeys({
+      customApp: async (applicationId) => {
+        reads.push(applicationId);
+        return deps.store.customApp(applicationId);
+      },
+    });
+    // Discord's check of the endpoint before the install: unknown.
+    expect(await keys.of(CUSTOM)).toBeUndefined();
+    await installCustomApp({ ...deps, keys }, request());
+    expect(await keys.of(CUSTOM)).toBe(KEY.publicKey);
+    expect(reads).toEqual([CUSTOM]);
+    // Made-up ids past the bound push the oldest out: memory stays bounded.
+    for (let n = 0; n < KEYS_KEPT; n += 1)
+      keys.keep(id(100_000 + n), undefined);
+    expect(await keys.of(CUSTOM)).toBe(KEY.publicKey);
+    expect(reads).toEqual([CUSTOM, CUSTOM]);
+  });
 });
 
 describe("posting as the right bot", () => {
   it("gives each application its port, and the context port posts as the application in hand", async () => {
     const deps = dependencies();
     await installCustomApp(deps, request());
-    const own = new FakePort();
     const made: Array<{
       applicationId: string;
       botToken: string;
       port: FakePort;
     }> = [];
-    const ports = new ApplicationPorts(
-      { applicationId: APPLICATION, port: own },
-      deps.store,
-      deps.cipher,
-      (settings) => {
-        const port = new FakePort();
-        made.push({ ...settings, port });
-        return port;
-      },
-    );
+    const ports = new ApplicationPorts(deps.store, deps.cipher, (settings) => {
+      const port = new FakePort();
+      made.push({ ...settings, port });
+      return port;
+    });
     const port = ports.contextPort();
-    await port.guildName(GUILD);
-    expect(own.calls.map((call) => call.method)).toEqual(["guildName"]);
+    // Outside a job there is no application to post as: refused, no call.
+    await expect(port.guildName(GUILD)).rejects.toThrow(/in hand/);
+    expect(() => ports.current).toThrow(/in hand/);
     await ports.within(CUSTOM, async () => {
       await port.createMessage("C1", {
         allowed_mentions: { parse: [] },
@@ -354,7 +487,6 @@ describe("posting as the right bot", () => {
       });
       expect(ports.current).toBe(CUSTOM);
     });
-    expect(ports.current).toBe(APPLICATION);
     expect(made).toHaveLength(1);
     expect(made[0]).toMatchObject({ applicationId: CUSTOM, botToken: TOKEN });
     expect(made[0]!.port.calls.map((call) => call.method)).toEqual([
@@ -446,6 +578,25 @@ describe("hearing each bot: one gateway per custom application", () => {
     );
     expect(await deps.store.customApp(CUSTOM)).toBeUndefined();
     expect(custom.running).toEqual([]);
+    await custom.stop();
+  });
+
+  it("keeps a paused installation's application, its key and its gateway: it is resumed through its own commands", async () => {
+    const deps = dependencies();
+    await installCustomApp(deps, request());
+    const { custom, started, stopped } = gateways(
+      deps,
+      async () => deps.hostsFake.self,
+    );
+    await custom.reconcile();
+    await deps.store.setInstallationState(CUSTOM, GUILD, "paused", new Date());
+    await custom.reconcile();
+    expect(started).toEqual([CUSTOM]);
+    expect(stopped).toEqual([]);
+    expect((await deps.store.customApp(CUSTOM))?.publicKey).toBe(KEY.publicKey);
+    expect((await deps.store.installation(CUSTOM, GUILD))?.state).toBe(
+      "paused",
+    );
     await custom.stop();
   });
 });

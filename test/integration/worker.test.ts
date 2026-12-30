@@ -736,7 +736,6 @@ describe("Discord's rate limits through the REST port (DC-105)", () => {
       {
         applicationId: APPLICATION,
         botToken: "test-only",
-        clientSecret: "test-only",
       },
       limiter,
       async () => answers.shift()!,
@@ -767,7 +766,6 @@ describe("Discord's rate limits through the REST port (DC-105)", () => {
       {
         applicationId: APPLICATION,
         botToken: "test-only",
-        clientSecret: "test-only",
       },
       limiter,
       async () =>
@@ -826,7 +824,6 @@ function wired(answer: (method: string, url: string) => Response | undefined) {
     {
       applicationId: APPLICATION,
       botToken: "test-only",
-      clientSecret: "test-only",
     },
     limiter,
     fetchImplementation,
@@ -836,7 +833,6 @@ function wired(answer: (method: string, url: string) => Response | undefined) {
   const store = new MemoryStore();
   const worker = new Worker({
     agent,
-    applicationId: APPLICATION,
     asPerson: new FakeAsPerson(),
     cipher,
     clock,

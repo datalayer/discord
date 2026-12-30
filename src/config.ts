@@ -3,13 +3,12 @@ import { z } from "zod";
 /**
  * The service's settings (DC-008), read once at start
  * and refused by name when one is missing or malformed: no default stands in
- * for a credential, an address or a key (fail fast).
+ * for a credential, an address or a key (fail fast). No Discord application
+ * is among them: each one is brought for an agent (`custom-apps.ts`), and
+ * its id, public key and bot token are kept in the store.
  */
 
 const secret = z.string().min(1);
-const snowflake = z
-  .string()
-  .regex(/^\d{17,20}$/, "a Discord id (17 to 20 digits)");
 
 const schema = z
   .object({
@@ -18,8 +17,8 @@ const schema = z
     /**
      * What this process does: `ingress` serves Discord's signed
      * requests and persists them, `worker` works the durable queue and reads
-     * the outbox, `gateway` holds the one gateway connection (DC-201: the
-     * replica holding the leader lock), `all` every one of them (one process:
+     * the outbox, `gateway` holds each application's gateway connection
+     * (DC-201: the replica holding that application's leader lock), `all` every one of them (one process:
      * development, tests). Production runs each apart.
      */
     DATALAYER_DISCORD_ROLE: z.enum(["all", "ingress", "worker", "gateway"]),
@@ -38,20 +37,13 @@ const schema = z
       .string()
       .regex(/^[a-z][a-z0-9_-]*$/, "a Solr collection name")
       .default("discord"),
-    DATALAYER_DISCORD_APPLICATION_ID: snowflake,
-    /** The application's Ed25519 public key, hex: what every interaction is verified with. */
-    DATALAYER_DISCORD_PUBLIC_KEY: z
-      .string()
-      .regex(/^[0-9a-f]{64}$/, "64 lowercase hex characters"),
-    DATALAYER_DISCORD_BOT_TOKEN: secret,
-    DATALAYER_DISCORD_CLIENT_SECRET: secret,
-    /** AES-256-GCM key for host keys and interaction tokens at rest, base64 of 32 bytes. */
+    /** AES-256-GCM key for host keys, bot tokens and interaction tokens at rest, base64 of 32 bytes. */
     DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY: secret,
     DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY_VERSION: z.coerce
       .number()
       .int()
       .positive(),
-    /** This service's public HTTPS origin: the install page, the OAuth callback, deliveries. */
+    /** This service's public HTTPS origin: each application's interactions endpoint, deliveries. */
     DATALAYER_DISCORD_APP_URL: z.url().startsWith("https://"),
     DATALAYER_API_URL: z.url().startsWith("https://"),
     DATALAYER_WEB_URL: z.url().startsWith("https://"),
@@ -97,6 +89,6 @@ export function readConfig(
       `${issue.path.join(".") || "configuration"}: ${environment[String(issue.path[0])] === undefined && issue.code !== "custom" ? "missing" : issue.message}`,
   );
   throw new Error(
-    `@Datalayer for Discord cannot start:\n${problems.join("\n")}`,
+    `Datalayer for Discord cannot start:\n${problems.join("\n")}`,
   );
 }

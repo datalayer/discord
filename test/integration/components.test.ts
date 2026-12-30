@@ -2,7 +2,11 @@ import { MemoryWorkQueue } from "@datalayer/agent-runtimes/lib/portable/hosts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DIRECT, threadIdOf, type ThreadKey } from "../../src/domain.js";
-import { interactionsRoute, RESPONSE } from "../../src/interactions.js";
+import {
+  CUSTOM_INTERACTIONS_ROUTE,
+  customInteractionsRoute,
+} from "../../src/custom-apps.js";
+import { RESPONSE } from "../../src/interactions.js";
 import { EPHEMERAL, START_OVER_LABEL } from "../../src/render.js";
 import type { DiscordJob } from "../../src/resources.js";
 import { WORDS } from "../../src/words.js";
@@ -10,6 +14,7 @@ import {
   ALICE,
   APPLICATION,
   BOB,
+  broughtApp,
   CHANNEL,
   GUILD,
   id,
@@ -82,14 +87,13 @@ describe("components through the interaction handler (DC-207)", () => {
       threadKey: threadIdOf(IN_THREAD),
     });
     queue = new Queue();
+    await broughtApp(h.store, h.cipher, key.publicKey);
     const served = await serve({
-      "POST /discord/interactions": interactionsRoute({
-        applicationId: APPLICATION,
+      [`POST ${CUSTOM_INTERACTIONS_ROUTE}`]: customInteractionsRoute({
         cipher: h.cipher,
         hosts: h.hosts.client,
         logger: quietLogger(),
         now: () => h.clock.now(),
-        publicKey: key.publicKey,
         queue,
         store: h.store,
       }),
@@ -98,15 +102,18 @@ describe("components through the interaction handler (DC-207)", () => {
     send = async (body: unknown) => {
       const text = JSON.stringify(body);
       const at = String(Math.floor(h.clock.now() / 1000));
-      const response = await fetch(`${served.url}/discord/interactions`, {
-        body: text,
-        headers: {
-          "content-type": "application/json",
-          "x-signature-ed25519": key.sign(at, text),
-          "x-signature-timestamp": at,
+      const response = await fetch(
+        `${served.url}/discord/interactions/${APPLICATION}`,
+        {
+          body: text,
+          headers: {
+            "content-type": "application/json",
+            "x-signature-ed25519": key.sign(at, text),
+            "x-signature-timestamp": at,
+          },
+          method: "POST",
         },
-        method: "POST",
-      });
+      );
       expect(response.status).toBe(200);
       return response.json();
     };

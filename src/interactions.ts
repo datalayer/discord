@@ -17,8 +17,9 @@ import type { DiscordStore } from "./store.js";
 import { BodyTooLargeError, rawBodyOf, signedByDiscord } from "./verify.js";
 
 /**
- * `POST /discord/interactions` (DC-102): verify the
- * signature and the window on the raw body (401 otherwise), answer PING,
+ * `POST /discord/interactions/<application id>` (DC-102): find the
+ * application of the path (404 otherwise), verify the signature and the
+ * window on the raw body with its public key (401 otherwise), answer PING,
  * normalize, claim the interaction id and enqueue its job in one
  * transaction, and answer inline within three seconds — a deferral whose
  * ephemeral state is decided here, a modal, autocomplete from the cache, or,
@@ -316,8 +317,6 @@ export function keyOf(interaction: Interaction): {
 }
 
 export type InteractionDependencies = Readonly<{
-  applicationId: string;
-  publicKey: string;
   queue: WorkQueue<DiscordJob>;
   store: DiscordStore;
   cipher: SecretCipher;
@@ -334,22 +333,14 @@ export type InteractionApplication = Readonly<{
   publicKey: string;
 }>;
 
-/** The interactions endpoint of Datalayer's own application, as a Node request handler. */
-export function interactionsRoute(dependencies: InteractionDependencies) {
-  const own: InteractionApplication = {
-    applicationId: dependencies.applicationId,
-    publicKey: dependencies.publicKey,
-  };
-  return interactionsFor(dependencies, async () => own);
-}
-
 /**
- * An interactions endpoint whose application is resolved per request (a
- * custom application's, by the id in the path: `custom-apps.ts`), or is
- * Datalayer's own. Unresolved: 404, before any body is read.
+ * An interactions endpoint whose application is resolved per request (by
+ * the id in the path: `custom-apps.ts`). Unresolved: 404, before any body
+ * is read; resolved, the request is verified with that application's own
+ * public key and no other.
  */
 export function interactionsFor(
-  dependencies: Omit<InteractionDependencies, "applicationId" | "publicKey">,
+  dependencies: InteractionDependencies,
   resolve: (
     request: IncomingMessage & { params?: Record<string, string> },
   ) => Promise<InteractionApplication | undefined>,
@@ -396,7 +387,7 @@ export function interactionsFor(
     if (parsed.type === PING) return send(200, { type: RESPONSE.pong });
     if (parsed.application_id !== application.applicationId)
       return send(400, { error: "another application's interaction" });
-    send(200, await answerOf(parsed, { ...dependencies, ...application }, now));
+    send(200, await answerOf(parsed, dependencies, now));
   };
 }
 

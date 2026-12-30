@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import type { EncryptedSecret } from "@datalayer/agent-runtimes/lib/portable/hosts";
-
 import type { GatewaySession, LeaderLock } from "./gateway.js";
 import type { NotificationMode } from "./render.js";
 import { SolrConflict, textOf } from "./solr/client.js";
@@ -38,7 +36,6 @@ const THREAD = "thread";
 const TURN = "turn";
 const COMPONENT = "component";
 const ALLOWANCE = "allowance";
-const OAUTH_STATE = "oauth_state";
 const LEADER = "leader";
 const JOB = "job";
 const USAGE = "usage";
@@ -58,7 +55,6 @@ type TurnRecord = {
   sessionUid?: string;
   stopRequested: boolean;
 };
-type StateRecord = { bindCode: EncryptedSecret; expiresAt: number };
 type Lease = { holder: string; until: number };
 
 const pair = (applicationId: string, other: string): string =>
@@ -680,29 +676,7 @@ export class SolrDiscordStore implements DiscordStore {
     return dropped;
   }
 
-  // -- the install's state and event claims ----------------------------------
-
-  async saveState(nonce: string, bindCode: EncryptedSecret, expiresAt: Date) {
-    const made = await this.records.create<StateRecord>(
-      OAUTH_STATE,
-      nonce,
-      { bindCode, expiresAt: expiresAt.getTime() },
-      { expires_dt: expiresAt },
-    );
-    if (!made)
-      throw new Error("duplicate key value violates unique constraint");
-  }
-
-  async spendState(nonce: string, now: Date) {
-    let spent: StateRecord | undefined;
-    await this.records.update<StateRecord>(OAUTH_STATE, nonce, (before) => {
-      spent = before;
-      return before ? null : undefined;
-    });
-    return spent && spent.expiresAt > now.getTime()
-      ? spent.bindCode
-      : undefined;
-  }
+  // -- event claims -------------------------------------------------------
 
   /** The same claims as the queue's ingress claims (`type_s:claim`). */
   async claimEvent(id: string) {

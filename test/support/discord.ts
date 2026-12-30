@@ -26,7 +26,6 @@ import {
 
 import type { AsPerson, Person } from "../../src/as-person.js";
 import type {
-  BotAuthorization,
   ChannelView,
   DiscordPort,
   MessageBody,
@@ -35,7 +34,11 @@ import type {
 import { DiscordError } from "../../src/discord-port.js";
 import { discordShape, type DiscordTurn } from "../../src/domain.js";
 import { createHttpServer, type Routes } from "../../src/server.js";
-import type { Installation } from "../../src/store.js";
+import {
+  customAppData,
+  type DiscordStore,
+  type Installation,
+} from "../../src/store.js";
 
 /**
  * Test doubles for Discord and Datalayer (ordinary tests need neither).
@@ -114,10 +117,6 @@ export class FakePort implements DiscordPort {
   /** Throw once from a method: the error, by method name. */
   readonly failures = new Map<keyof DiscordPort, Error[]>();
   guildPages: Array<Array<{ id: string }>> = [];
-  authorization: BotAuthorization = {
-    guild: { id: GUILD, name: "Test" },
-    scope: "bot applications.commands",
-  };
 
   #record(method: keyof DiscordPort, args: unknown[]): void {
     this.calls.push({ args, method });
@@ -209,13 +208,6 @@ export class FakePort implements DiscordPort {
   async botGuilds(after?: string): Promise<Array<{ id: string }>> {
     this.#record("botGuilds", [after]);
     return this.guildPages.shift() ?? [];
-  }
-  async authorize(
-    code: string,
-    redirectUri: string,
-  ): Promise<BotAuthorization> {
-    this.#record("authorize", [code, redirectUri]);
-    return this.authorization;
   }
 }
 
@@ -469,6 +461,27 @@ export function installation(
     state: "active",
     ...overrides,
   };
+}
+
+/**
+ * The application `APPLICATION` as a person brought it: its public key and
+ * its bot token (a test value), kept as the install keeps them.
+ */
+export async function broughtApp(
+  store: Pick<DiscordStore, "saveCustomApp">,
+  cipher: SecretCipher,
+  publicKey: string = "a".repeat(64),
+  applicationId: string = APPLICATION,
+): Promise<void> {
+  await store.saveCustomApp({
+    applicationId,
+    botToken: cipher.encrypt(
+      "test-only-not-a-bot-token",
+      customAppData(applicationId),
+    ),
+    createdAt: new Date(0),
+    publicKey,
+  });
 }
 
 /** Agent Runtimes' shared fixture: what the ai-agents host routes answer. */

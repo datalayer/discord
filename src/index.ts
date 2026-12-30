@@ -14,6 +14,7 @@ import {
 import { httpAsPerson } from "./as-person.js";
 import { readConfig } from "./config.js";
 import {
+  ApplicationKeys,
   ApplicationPorts,
   commandDefinitions,
   CustomGateways,
@@ -34,10 +35,7 @@ import {
   type DiscordTurn,
   type DiscordTurnRequest,
 } from "./domain.js";
-import { eventsRoute } from "./events.js";
-import { Gateway, gatewayBot, systemTimers, webSocket } from "./gateway.js";
-import { interactionsRoute } from "./interactions.js";
-import { CALLBACK_PATH, INSTALL_PATH, oauthRoutes } from "./oauth.js";
+import { systemTimers, webSocket } from "./gateway.js";
 import { LOG_SALT } from "./observability.js";
 import { DiscordRateLimiter } from "./rate-limit.js";
 import { PLACE_ROUTE, POST_ROUTE, postRoutes } from "./posts.js";
@@ -48,10 +46,14 @@ import { SessionChannels } from "./session-channels.js";
 import { TOKEN_LIFETIME_MS, Worker } from "./worker.js";
 
 /**
- * @Datalayer for Discord: one process per role. Every
- * role serves its health; the ingress serves Discord's signed requests and
- * the install, persisting before it answers; the worker works the durable
- * queue and runs the removal reconciliation and purge.
+ * Datalayer for Discord: one process per role. The service holds no Discord
+ * application of its own: it answers as the applications people bring for
+ * their agents (`custom-apps.ts`), each verified with its own public key,
+ * posted as with its own bot token and heard on its own gateway connection.
+ * Every role serves its health; the ingress serves the install and each
+ * application's signed interactions, persisting before it answers; the
+ * worker works the durable queue and runs the removal reconciliation and
+ * purge; the gateway role holds one connection per application.
  */
 const config = readConfig();
 const logger = new Logger(undefined, undefined, LOG_SALT);
@@ -62,25 +64,12 @@ const role = config.DATALAYER_DISCORD_ROLE;
 const limiter = new DiscordRateLimiter(systemClock, (fields) =>
   logger.warn("discord.invalid_requests", fields),
 );
-const port = new HttpDiscordPort(
-  {
-    applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
-    botToken: config.DATALAYER_DISCORD_BOT_TOKEN,
-    clientSecret: config.DATALAYER_DISCORD_CLIENT_SECRET,
-  },
-  limiter,
-);
-// One port per application: Datalayer's own, and each custom application's
-// over its bot token; the worker's port posts as the application in hand.
+// One port per application, over its own bot token; the worker's port posts
+// as the application of the job in hand.
 const ports = new ApplicationPorts(
-  { applicationId: config.DATALAYER_DISCORD_APPLICATION_ID, port },
   store,
   cipher,
-  (settings) =>
-    new HttpDiscordPort(
-      { ...settings, clientSecret: config.DATALAYER_DISCORD_CLIENT_SECRET },
-      limiter,
-    ),
+  (settings) => new HttpDiscordPort(settings, limiter),
 );
 const hosts = new DatalayerHostClient(config.DATALAYER_API_URL);
 const hostKeyFor = async (request: { provenance: DiscordTurn }) => {
@@ -126,7 +115,6 @@ const enqueueDelivery = async (job: {
   );
 };
 const removal = {
-  applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
   cipher,
   hosts,
   logger,
@@ -137,18 +125,8 @@ const routes: Routes =
   role === "worker" || role === "gateway"
     ? {}
     : (() => {
-        const oauth = oauthRoutes({
-          appUrl: config.DATALAYER_DISCORD_APP_URL,
-          applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
-          cipher,
-          clientSecret: config.DATALAYER_DISCORD_CLIENT_SECRET,
-          development: config.NODE_ENV !== "production",
-          hosts,
-          logger,
-          port,
-          store,
-          webUrl: config.DATALAYER_WEB_URL,
-        });
+        // Each application's public key, kept a minute by this process.
+        const keys = new ApplicationKeys(store);
         // An agent's own posts: asked by Datalayer, signed as a delivery is.
         const posts = postRoutes({
           cipher,
@@ -157,48 +135,29 @@ const routes: Routes =
           store,
         });
         return {
-          [`GET ${CALLBACK_PATH}`]: oauth.callback,
-          "POST /discord/events": eventsRoute({
-            applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
-            logger,
-            publicKey: config.DATALAYER_DISCORD_PUBLIC_KEY,
-            queue,
-          }),
-          "POST /discord/interactions": interactionsRoute({
-            applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
-            cipher,
-            hosts,
-            logger,
-            publicKey: config.DATALAYER_DISCORD_PUBLIC_KEY,
-            queue,
-            store,
-          }),
-          [`GET ${INSTALL_PATH}`]: oauth.install,
           [`POST ${DELIVERY_ROUTE}`]: deliveryRoute(
             deliverySinkOf(store, cipher),
             enqueueDelivery,
           ),
           [`POST ${POST_ROUTE}`]: posts.post,
           [`POST ${PLACE_ROUTE}`]: posts.place,
-          // The applications people bring (custom-apps.ts): their install
-          // from the Ship card, and each one's interactions by its id.
+          // The applications people bring (custom-apps.ts): their install,
+          // and each one's interactions by its id.
           ...customInstallRoutes({
             appUrl: config.DATALAYER_DISCORD_APP_URL,
             cipher,
             commands: commandDefinitions,
             hosts,
+            keys,
             logger,
             port: httpDiscordAppPort(),
             store,
             webUrl: config.DATALAYER_WEB_URL,
           }),
-          [`POST ${CUSTOM_INTERACTIONS_ROUTE}`]: customInteractionsRoute({
-            cipher,
-            hosts,
-            logger,
-            queue,
-            store,
-          }),
+          [`POST ${CUSTOM_INTERACTIONS_ROUTE}`]: customInteractionsRoute(
+            { cipher, hosts, logger, queue, store },
+            keys,
+          ),
         };
       })();
 
@@ -212,35 +171,9 @@ const server = createHttpServer(resources.checks, routes, (error) =>
   }),
 );
 
-// The one gateway connection: the replica holding the leader lock (DC-201).
-let gateway: Gateway | undefined;
-if (role === "gateway" || role === "all") {
-  const lock = resources.leaderLock(
-    `discord-gateway:${config.DATALAYER_DISCORD_APPLICATION_ID}`,
-  );
-  gateway = new Gateway({
-    applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
-    bot: gatewayBot(config.DATALAYER_DISCORD_BOT_TOKEN),
-    enqueue: (job, key) => queue.enqueue(job, key),
-    lock,
-    logger,
-    sessions: {
-      load: () => store.gatewaySession(config.DATALAYER_DISCORD_APPLICATION_ID),
-      save: (session) =>
-        store.saveGatewaySession(
-          config.DATALAYER_DISCORD_APPLICATION_ID,
-          session,
-        ),
-    },
-    socket: webSocket,
-    timers: systemTimers,
-    token: config.DATALAYER_DISCORD_BOT_TOKEN,
-  });
-  gateway.start();
-}
-
-// One gateway connection per custom application beside Datalayer's own,
-// reconciled from the store every minute (custom-apps.ts).
+// One gateway connection per application, each on the replica holding that
+// application's leader lock (DC-201), reconciled from the store every minute
+// (custom-apps.ts).
 let customGateways: CustomGateways | undefined;
 if (role === "gateway" || role === "all") {
   customGateways = new CustomGateways({
@@ -263,7 +196,6 @@ let stopPoller = (): void => {};
 if (role === "worker" || role === "all") {
   const worker = new Worker({
     agent,
-    applicationId: config.DATALAYER_DISCORD_APPLICATION_ID,
     asPerson,
     // A channel a session declared: asked at each mention in a server.
     channels: new SessionChannels(config.DATALAYER_API_URL),
@@ -276,7 +208,8 @@ if (role === "worker" || role === "all") {
     port: ports.contextPort(),
     ports,
     quotas: resources.quotas,
-    removed: (guildId) => removeInstallation(removal, guildId, "unknown-guild"),
+    removed: (applicationId, guildId) =>
+      removeInstallation(removal, applicationId, guildId, "unknown-guild"),
     store,
     webUrl: config.DATALAYER_WEB_URL,
   });
@@ -310,7 +243,10 @@ if (role === "worker" || role === "all") {
   };
   const daily = async () => {
     try {
-      const removed = await reconcile({ ...removal, port });
+      const removed = await reconcile({
+        ...removal,
+        portOf: (applicationId) => ports.for(applicationId),
+      });
       const purged = await purgeRemoved(removal);
       logger.info("removal.reconciled", { purged, removed });
     } catch (error) {
@@ -347,7 +283,6 @@ const close = async (): Promise<void> => {
   closing = true;
   timers.forEach(clearInterval);
   stopPoller();
-  await gateway?.stop();
   await customGateways?.stop();
   server.close();
   await resources.close();

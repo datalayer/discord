@@ -149,17 +149,6 @@ function contract(name: string, make: () => Promise<DiscordStore>) {
       );
     });
 
-    it("spends an install state once, and never an expired one", async () => {
-      const store = await make();
-      const cipher = testCipher();
-      const code = cipher.encrypt("bind-code", "install:n1");
-      await store.saveState("n1", code, later(600_000));
-      expect(await store.spendState("n1", now)).toEqual(code);
-      expect(await store.spendState("n1", now)).toBeUndefined();
-      await store.saveState("n2", code, later(1000));
-      expect(await store.spendState("n2", later(2000))).toBeUndefined();
-    });
-
     it("keeps a link code pending until linked or settled: not linked keeps it, linked ends it", async () => {
       const store = await make();
       const until = Date.UTC(2026, 9, 20, 6, 3, 21);

@@ -10,14 +10,14 @@ import type { DiscordStore } from "./store.js";
 
 /**
  * Removal from a server (DC-107). Discord sends no
- * event when a bot is removed from a server (`APPLICATION_DEAUTHORIZED` names
- * a user, never a guild, and is never mapped to one), so a removal is found
- * by Unknown Guild on use and by a daily reconciliation of the bound servers
- * against the bot's guild list (200 a page, paginated with `after`); from
- * Phase 2 also by the gateway's `GUILD_DELETE` without `unavailable`. Each
- * path marks the installation removed once, revokes it at ai-agents
- * (`DELETE /agents/hosts/self`), and the purge deletes its rows 24 hours later.
- * Late queued work of a removed installation is dropped by the worker.
+ * event when a bot is removed from a server, so a removal is found by
+ * Unknown Guild on use and by a daily reconciliation of each application's
+ * bound servers against its bot's guild list (200 a page, paginated with
+ * `after`). Each path marks the installation removed once, revokes it at
+ * ai-agents (`DELETE /agents/hosts/self`), and the purge deletes its rows
+ * 24 hours later. Late queued work of a removed installation is dropped by
+ * the worker. An installation whose application is no longer connected
+ * here has no bot to answer as: the reconciliation removes it too.
  */
 
 /** Discord's page size for `GET /users/@me/guilds`. */
@@ -26,7 +26,6 @@ export const GUILD_PAGE = 200;
 export const PURGE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export type RemovalDependencies = Readonly<{
-  applicationId: string;
   store: DiscordStore;
   hosts: Pick<DatalayerHostClient, "uninstalled">;
   cipher: SecretCipher;
@@ -34,13 +33,14 @@ export type RemovalDependencies = Readonly<{
   now?: () => number;
 }>;
 
-/** Mark one server removed and revoke it at Datalayer: `false` when it already was. */
+/** Mark one application's server removed and revoke it at Datalayer: `false` when it already was. */
 export async function removeInstallation(
   dependencies: RemovalDependencies,
+  applicationId: string,
   guildId: string,
-  why: "unknown-guild" | "reconciliation" | "guild-delete",
+  why: "unknown-guild" | "reconciliation" | "application-gone",
 ): Promise<boolean> {
-  const { store, applicationId } = dependencies;
+  const { store } = dependencies;
   const now = new Date((dependencies.now ?? Date.now)());
   const installation = await store.installation(applicationId, guildId);
   if (!installation) return false;
@@ -69,33 +69,55 @@ export async function removeInstallation(
 }
 
 /**
- * The daily reconciliation: every bound server Discord no longer lists for
- * the bot is removed. Answers how many were.
+ * The daily reconciliation, one application at a time: every bound server
+ * Discord no longer lists for that application's bot is removed, and so is
+ * every server of an application no longer connected. An application whose
+ * guilds Discord does not list now (its token refused, Discord down) is
+ * left as it is until the next day. Answers how many were removed.
  */
 export async function reconcile(
-  dependencies: RemovalDependencies & { port: Pick<DiscordPort, "botGuilds"> },
+  dependencies: RemovalDependencies & {
+    /** The port of one application, over its own bot token. */
+    portOf: (applicationId: string) => Promise<Pick<DiscordPort, "botGuilds">>;
+  },
 ): Promise<number> {
-  const listed = new Set<string>();
-  let after: string | undefined;
-  for (;;) {
-    const page = await dependencies.port.botGuilds(after);
-    for (const guild of page) listed.add(guild.id);
-    if (page.length < GUILD_PAGE) break;
-    after = page[page.length - 1]!.id;
-  }
-  let removed = 0;
+  const { store, logger } = dependencies;
+  const bound = new Map<string, string[]>();
   for (const state of ["active", "paused"] as const)
-    for (const installation of await dependencies.store.installations(state))
+    for (const installation of await store.installations(state))
+      bound.set(installation.applicationId, [
+        ...(bound.get(installation.applicationId) ?? []),
+        installation.guildId,
+      ]);
+  let removed = 0;
+  for (const [applicationId, guildIds] of bound) {
+    let why: "reconciliation" | "application-gone" = "reconciliation";
+    const listed = new Set<string>();
+    if (await store.customApp(applicationId)) {
+      try {
+        const port = await dependencies.portOf(applicationId);
+        let after: string | undefined;
+        for (;;) {
+          const page = await port.botGuilds(after);
+          for (const guild of page) listed.add(guild.id);
+          if (page.length < GUILD_PAGE) break;
+          after = page[page.length - 1]!.id;
+        }
+      } catch (error) {
+        logger.warn("removal.guilds_unread", {
+          application: applicationId,
+          error,
+        });
+        continue;
+      }
+    } else why = "application-gone";
+    for (const guildId of guildIds)
       if (
-        installation.applicationId === dependencies.applicationId &&
-        !listed.has(installation.guildId) &&
-        (await removeInstallation(
-          dependencies,
-          installation.guildId,
-          "reconciliation",
-        ))
+        !listed.has(guildId) &&
+        (await removeInstallation(dependencies, applicationId, guildId, why))
       )
         removed += 1;
+  }
   return removed;
 }
 
@@ -106,11 +128,7 @@ export async function purgeRemoved(
   const before = (dependencies.now ?? Date.now)() - PURGE_AFTER_MS;
   let purged = 0;
   for (const installation of await dependencies.store.installations("removed"))
-    if (
-      installation.applicationId === dependencies.applicationId &&
-      installation.removedAt &&
-      installation.removedAt.getTime() <= before
-    ) {
+    if (installation.removedAt && installation.removedAt.getTime() <= before) {
       await dependencies.store.purgeInstallation(
         installation.applicationId,
         installation.guildId,

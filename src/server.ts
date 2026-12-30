@@ -54,10 +54,11 @@ export function routeOf(
 
 /**
  * The service's HTTP server: `/healthz` and `/readyz`
- * on every role; the ingress adds Discord's routes (`POST
- * /discord/interactions`, DC-102; `GET /discord/install`, `GET
- * /discord/oauth/callback`, `POST /discord/events`, DC-103; `POST
- * /datalayer/deliveries/:hostUid`, DC-301, with its `/post` and `/place`).
+ * on every role; the ingress adds each application's interactions (`POST
+ * /discord/interactions/:applicationId`, DC-102), the install of an
+ * application a person brings (`POST /discord/apps/install`) and
+ * Datalayer's signed routes (`POST /datalayer/deliveries/:hostUid`, DC-301,
+ * with its `/post` and `/place`).
  * Anything else is 404; a route that throws answers 500 and says nothing
  * more.
  */

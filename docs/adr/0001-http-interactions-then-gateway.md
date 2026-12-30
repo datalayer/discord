@@ -12,7 +12,7 @@ must be answered within three seconds and is never retried.
 
 ## Decision
 
-- Interactions over HTTP (`/discord/interactions`): verify, persist and defer
+- Interactions over HTTP (`/discord/interactions/<application id>`): verify, persist and defer
   within three seconds, then work from a durable PostgreSQL queue (the shared
   host kit's `PostgresWorkQueue`, `discord_` prefix). Stateless pods behind
   the ingress.

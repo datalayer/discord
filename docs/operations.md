@@ -1,4 +1,4 @@
-# Operating @Datalayer for Discord
+# Operating Datalayer for Discord
 
 The service's settings, roles, health, Solr collection and image
 (DC-008). It
@@ -7,25 +7,31 @@ one.
 
 ## Settings
 
-| Setting                                          | Required                                                | What it is                                                                                                                                                                    |
-| ------------------------------------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                                       | yes                                                     | `development`, `test` or `production`.                                                                                                                                        |
-| `PORT`                                           | no (3000)                                               | The HTTP port every role listens on.                                                                                                                                          |
-| `DATALAYER_DISCORD_ROLE`                         | yes                                                     | `ingress` (Discord's signed requests, persisted), `worker` (the durable queue, the outbox), `gateway` (the one gateway connection) or `all` (every role: development, tests). |
-| `DATALAYER_SOLR_URL`                             | in production, and for `ingress`, `worker` or `gateway` | Solr's base URL, ending in `/solr` (the platform's SolrCloud). Without it, development runs on memory.                                                                        |
-| `DATALAYER_SOLR_USERNAME`                        | with `DATALAYER_SOLR_URL`                               | The Solr user the service authenticates as (basic auth).                                                                                                                      |
-| `DATALAYER_SOLR_PASSWORD`                        | with `DATALAYER_SOLR_URL`                               | Its password. Kept in the Secret; never in a log, a metric or a trace.                                                                                                        |
-| `DATALAYER_DISCORD_SOLR_COLLECTION`              | no (`discord`)                                          | The service's collection, made from the platform's configset.                                                                                                                 |
-| `DATALAYER_DISCORD_APPLICATION_ID`               | yes                                                     | The Discord application's id (a snowflake).                                                                                                                                   |
-| `DATALAYER_DISCORD_PUBLIC_KEY`                   | yes                                                     | Its Ed25519 public key, 64 hex characters: every interaction is verified with it.                                                                                             |
-| `DATALAYER_DISCORD_BOT_TOKEN`                    | yes                                                     | The bot token. Kept in the `datalayer-discord-env` Secret and in memory only; never in Solr, a log, a metric or a trace.                                                      |
-| `DATALAYER_DISCORD_CLIENT_SECRET`                | yes                                                     | The OAuth2 client secret, for the install's code exchange.                                                                                                                    |
-| `DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY`         | yes                                                     | Base64 of 32 bytes: the AES-256-GCM key host keys and interaction tokens are encrypted with at rest.                                                                          |
-| `DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY_VERSION` | yes                                                     | The key's version, kept beside every value it encrypted.                                                                                                                      |
-| `DATALAYER_DISCORD_APP_URL`                      | yes                                                     | This service's public HTTPS origin: the install page, the OAuth callback and the delivery webhook live under it.                                                              |
-| `DATALAYER_API_URL`                              | yes                                                     | Datalayer's API origin (HTTPS), where ai-agents' host routes answer (run1 for the pilot).                                                                                     |
-| `DATALAYER_WEB_URL`                              | yes                                                     | Datalayer's web origin (HTTPS): `/hosts/link`, `/hosts/open`, `/docs/agents/channels/discord`.                                                                                |
-| `DATALAYER_DELIVERY_POLL_SECONDS`                | no (30)                                                 | How often a worker reads the outbox; 0 never.                                                                                                                                 |
+| Setting                                          | Required                                                | What it is                                                                                                                                                                               |
+| ------------------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                                       | yes                                                     | `development`, `test` or `production`.                                                                                                                                                   |
+| `PORT`                                           | no (3000)                                               | The HTTP port every role listens on.                                                                                                                                                     |
+| `DATALAYER_DISCORD_ROLE`                         | yes                                                     | `ingress` (Discord's signed requests, persisted), `worker` (the durable queue, the outbox), `gateway` (each application's gateway connection) or `all` (every role: development, tests). |
+| `DATALAYER_SOLR_URL`                             | in production, and for `ingress`, `worker` or `gateway` | Solr's base URL, ending in `/solr` (the platform's SolrCloud). Without it, development runs on memory.                                                                                   |
+| `DATALAYER_SOLR_USERNAME`                        | with `DATALAYER_SOLR_URL`                               | The Solr user the service authenticates as (basic auth).                                                                                                                                 |
+| `DATALAYER_SOLR_PASSWORD`                        | with `DATALAYER_SOLR_URL`                               | Its password. Kept in the Secret; never in a log, a metric or a trace.                                                                                                                   |
+| `DATALAYER_DISCORD_SOLR_COLLECTION`              | no (`discord`)                                          | The service's collection, made from the platform's configset.                                                                                                                            |
+| `DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY`         | yes                                                     | Base64 of 32 bytes: the AES-256-GCM key host keys, bot tokens and interaction tokens are encrypted with at rest.                                                                         |
+| `DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY_VERSION` | yes                                                     | The key's version, kept beside every value it encrypted.                                                                                                                                 |
+| `DATALAYER_DISCORD_APP_URL`                      | yes                                                     | This service's public HTTPS origin: each application's interactions endpoint, the install and the delivery webhook live under it.                                                        |
+| `DATALAYER_API_URL`                              | yes                                                     | Datalayer's API origin (HTTPS), where ai-agents' host routes answer (run1 for the pilot).                                                                                                |
+| `DATALAYER_WEB_URL`                              | yes                                                     | Datalayer's web origin (HTTPS): `/hosts/link`, `/hosts/open`, `/docs/agents/channels/discord`.                                                                                           |
+| `DATALAYER_DELIVERY_POLL_SECONDS`                | no (30)                                                 | How often a worker reads the outbox; 0 never.                                                                                                                                            |
+
+No setting names a Discord application: the service holds none of its own.
+Each application is brought by a person for an agent (`agent channels
+discord install <deployment-uid> --own-app <application id> …`, which posts
+to `POST /discord/apps/install`); its id, its public key and its bot token
+(encrypted) are kept in the collection (`custom_app`), and the service
+verifies, posts and listens with those. A value left in the environment
+under an old name (`DATALAYER_DISCORD_APPLICATION_ID`,
+`DATALAYER_DISCORD_PUBLIC_KEY`, `DATALAYER_DISCORD_BOT_TOKEN`,
+`DATALAYER_DISCORD_CLIENT_SECRET`) is read by nothing.
 
 `DATALAYER_DISCORD_LOG_SALT` (optional) salts the pseudonyms of logs and
 spans; by default `datalayer-discord`.
@@ -99,12 +105,23 @@ charged as any other, its quota counted for the session's address.
 
 Every role answers `GET /healthz` (the process answers) and `GET /readyz`
 (its Solr collection answers a search; never Discord or Datalayer, so an outage of
-either does not take the pods out of service). Anything else answers 404
-until its box lands (`/discord/interactions`, DC-102; the install pages and
-events, DC-103; deliveries, DC-301).
+either does not take the pods out of service). The ingress adds `POST
+/discord/apps/install`, `POST /discord/interactions/<application id>`
+(DC-102) and Datalayer's signed routes (deliveries, DC-301, with `/post` and
+`/place`). Anything else answers 404.
 
-The `gateway` role (DC-201) holds the application's one connection to
-Discord's gateway. Every replica tries to take a 30-second lease in the
+An interaction costs the ingress no store read to verify: each application's
+public key is read from the collection once, then kept in memory for one
+minute per replica (so an application whose installation ended is refused
+within the minute); an application id nobody brought is refused (404) before
+the body is read, from memory for five seconds after the first look, 10 000
+ids at most.
+
+The `gateway` role (DC-201) holds one connection to Discord's gateway per
+application, opened with that application's bot token; the applications are
+read from the collection every minute (a new one is connected, one whose
+installation ended at Datalayer is disconnected and dropped). For each
+application every replica tries to take a 30-second lease in the
 Solr collection (`type_s:leader`, keyed `discord-gateway:<application id>`);
 the one that takes it connects, the others try again every 15 seconds. The
 leader renews its lease every 10 seconds: a renewal that fails (Solr
@@ -128,8 +145,8 @@ Everything the service keeps is a document of its one Solr collection
 (`discord` by default), made from the platform's configset: Solr makes each
 document's `id`, the service mints its `uid` (a ULID). `type_s` is the kind,
 `key_s` its natural key, `record_stored` the object whole (stored, never
-indexed: the host key, delivery secret, custom bot token and bind code stay
-encrypted inside it, as they were), `creation_ts_dt` and
+indexed: the host key, delivery secret and bot token stay
+encrypted inside it), `creation_ts_dt` and
 `last_update_ts_dt`, and the fields searched on beside it:
 
 | Kind (`type_s`)                | `key_s`                                                                   | Searched on                                                                                               |
@@ -142,7 +159,6 @@ encrypted inside it, as they were), `creation_ts_dt` and
 | `turn`                         | the thread key                                                            | (none: read by its key)                                                                                   |
 | `component`                    | the render id                                                             | `application_id_s`, `guild_id_s`, `owner_id_s`, `kind_s`, `answered_by_s`, `approval_id_s`, `author_id_s` |
 | `allowance`                    | `<application id>:<guild id>`                                             | `application_id_s`, `guild_id_s`                                                                          |
-| `oauth_state`                  | the state nonce                                                           | `expires_dt`                                                                                              |
 | `gateway_session`              | `<application id>`                                                        | (none)                                                                                                    |
 | `leader`                       | `discord-gateway:<application id>`                                        | `holder_s`, `until_dt`                                                                                    |
 | `claim`                        | `ingress:<idempotency key>`, or the event id a delivery or a press claims | (none)                                                                                                    |
@@ -158,7 +174,7 @@ its `_version_` and held for a 15-second lease, made once at the service's
 first start. Under it a write reads the key's document and writes it back,
 committed softly: an insert-if-absent (a component, an event claim), a
 conditional update (a turn claimed when free or run out, a component
-answered once, a state spent once) and a counter are as safe as they were in
+answered once) and a counter are as safe as they were in
 PostgreSQL. The queue's jobs are claimed with optimistic concurrency on
 their `_version_` (two workers never both win one), their lease renewed every
 minute, retried with backoff, dead after five attempts and taken back when

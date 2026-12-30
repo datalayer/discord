@@ -10,6 +10,7 @@ import { MemoryStore } from "../../src/store.js";
 import { UNKNOWN_GUILD, Worker } from "../../src/worker.js";
 import {
   APPLICATION,
+  broughtApp,
   FakeHosts,
   FakePort,
   GUILD,
@@ -32,7 +33,6 @@ function dependencies(now = Date.UTC(2026, 9, 16, 12)) {
   const hosts = new FakeHosts();
   const cipher = testCipher();
   return {
-    applicationId: APPLICATION,
     cipher,
     hosts,
     logger: quietLogger(),
@@ -56,9 +56,11 @@ describe("removal (DC-107)", () => {
       Array.from({ length: 200 }, (_, n) => ({ id: id(n + 1) })),
       Array.from({ length: 80 }, (_, n) => ({ id: id(n + 201) })),
     ];
+    await broughtApp(removal.store, removal.cipher);
     const removed = await reconcile({
       ...removal,
       hosts: removal.hosts.client,
+      portOf: async () => removal.port,
     });
     expect(removed).toBe(1);
     expect(
@@ -78,10 +80,105 @@ describe("removal (DC-107)", () => {
     expect(removal.hosts.uninstalledKeys).toEqual(["dlhk_test_key"]);
     // Again: nothing more, nothing revoked twice.
     removal.port.guildPages = [[{ id: kept }, { id: late }]];
-    expect(await reconcile({ ...removal, hosts: removal.hosts.client })).toBe(
-      0,
-    );
+    expect(
+      await reconcile({
+        ...removal,
+        hosts: removal.hosts.client,
+        portOf: async () => removal.port,
+      }),
+    ).toBe(0);
     expect(removal.hosts.uninstalledKeys).toHaveLength(1);
+  });
+
+  it("reconciles each application against its own bot's servers, and leaves one whose servers Discord does not list", async () => {
+    const removal = dependencies();
+    const other = id(70);
+    const unread = id(71);
+    const gone = id(500);
+    for (const applicationId of [APPLICATION, other, unread]) {
+      await broughtApp(
+        removal.store,
+        removal.cipher,
+        "a".repeat(64),
+        applicationId,
+      );
+      for (const guildId of [GUILD, gone])
+        await removal.store.saveInstallation(
+          installation(removal.cipher, {
+            applicationId,
+            guildId,
+            hostKey: removal.cipher.encrypt(
+              `dlhk_${applicationId}_${guildId}`,
+              `${applicationId}:${guildId}`,
+            ),
+            hostUid: `host-${applicationId}-${guildId}`,
+          }),
+        );
+    }
+    const ports = new Map<string, FakePort>();
+    for (const applicationId of [APPLICATION, other, unread])
+      ports.set(applicationId, new FakePort());
+    // APPLICATION's bot left `gone`; the other's bot is in both servers.
+    ports.get(APPLICATION)!.guildPages = [[{ id: GUILD }]];
+    ports.get(other)!.guildPages = [[{ id: GUILD }, { id: gone }]];
+    ports
+      .get(unread)!
+      .failures.set("botGuilds", [
+        new DiscordError(401, 0, "users:@me:guilds"),
+      ]);
+    const asked: string[] = [];
+    const removed = await reconcile({
+      ...removal,
+      hosts: removal.hosts.client,
+      portOf: async (applicationId) => {
+        asked.push(applicationId);
+        return ports.get(applicationId)!;
+      },
+    });
+    expect(removed).toBe(1);
+    expect(asked.sort()).toEqual([APPLICATION, other, unread].sort());
+    expect((await removal.store.installation(APPLICATION, gone))?.state).toBe(
+      "removed",
+    );
+    for (const [applicationId, guildId] of [
+      [APPLICATION, GUILD],
+      [other, GUILD],
+      [other, gone],
+      [unread, GUILD],
+      [unread, gone],
+    ] as const)
+      expect(
+        (await removal.store.installation(applicationId, guildId))?.state,
+      ).toBe("active");
+    expect(removal.hosts.uninstalledKeys).toEqual([
+      `dlhk_${APPLICATION}_${gone}`,
+    ]);
+  });
+
+  it("removes the servers of an application no longer connected, asking Discord nothing, and purges them like any", async () => {
+    let now = Date.UTC(2026, 9, 16, 12);
+    const removal = { ...dependencies(), now: () => now };
+    // No application row: nobody brought APPLICATION (or it was dropped).
+    await removal.store.saveInstallation(installation(removal.cipher));
+    const removed = await reconcile({
+      ...removal,
+      hosts: removal.hosts.client,
+      portOf: async () => {
+        throw new Error("no port is asked for an application that is gone");
+      },
+    });
+    expect(removed).toBe(1);
+    expect((await removal.store.installation(APPLICATION, GUILD))?.state).toBe(
+      "removed",
+    );
+    expect(removal.hosts.uninstalledKeys).toEqual(["dlhk_test_key"]);
+    now += 25 * 60 * 60 * 1000;
+    expect(
+      await purgeRemoved({ ...removal, hosts: removal.hosts.client }),
+    ).toBe(1);
+    expect(
+      await removal.store.installation(APPLICATION, GUILD),
+    ).toBeUndefined();
   });
 
   it("purges a removed server's rows 24 hours after its removal, not before", async () => {
@@ -91,6 +188,7 @@ describe("removal (DC-107)", () => {
     await removal.store.setLinked(APPLICATION, GUILD, id(11), true);
     await removeInstallation(
       { ...removal, hosts: removal.hosts.client },
+      APPLICATION,
       GUILD,
       "reconciliation",
     );
@@ -117,16 +215,16 @@ describe("removal (DC-107)", () => {
     // The worker's removal hook, wired as index.ts wires it.
     const worker = new Worker({
       ...h.worker.deps,
-      removed: async (guildId) => {
+      removed: async (applicationId, guildId) => {
         removals.push(guildId);
         await removeInstallation(
           {
-            applicationId: APPLICATION,
             cipher: h.cipher,
             hosts: h.hosts.client,
             logger: quietLogger(),
             store: h.store,
           },
+          applicationId,
           guildId,
           "unknown-guild",
         );

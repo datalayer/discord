@@ -13,7 +13,6 @@ import { z } from "zod";
 
 import { parseCommands, type CommandDefinition } from "./commands.js";
 import type {
-  BotAuthorization,
   ChannelView,
   DiscordPort,
   MessageBody,
@@ -39,43 +38,45 @@ import { customAppData, type DiscordStore } from "./store.js";
 import { BodyTooLargeError, rawBodyOf } from "./verify.js";
 
 /**
- * A Discord application the person brings (decided 28 October 2026).
- * Datalayer's own application (`oauth.ts`) is added to a server from a
- * person's Settings, through Discord's bot authorization with the code
- * grant; an application's Ship tab instead lets its owner bring their own
- * Discord application, created on Discord's developer portal: they add its
- * bot to their server themselves (the authorize URL the card shows, with
- * the permissions Datalayer's own asks), then paste its application id,
- * public key and bot token on the card. The card has made the pending
- * installation at Datalayer (`POST /agents/hosts`, provider `custom`) and
- * posts `{bind_code, application_id, public_key, bot_token, guild_id?}` to
- * `POST /discord/apps/install` (only the card's origin may post: CORS).
+ * The Discord applications people bring: the only ones this service
+ * answers as. A person creates an application on Discord's developer portal
+ * for an agent, adds its bot to their server themselves (the authorize URL
+ * of {@link customAuthorizeUrlOf}), and sends its application id, public key
+ * and bot token here (`agent channels discord install <deployment-uid>
+ * --own-app <application id>`, or the agent's Ship card). The sender has
+ * made the pending installation at Datalayer (`POST /agents/hosts`,
+ * provider `custom`) and posts `{bind_code, application_id, public_key,
+ * bot_token, guild_id?}` to `POST /discord/apps/install` (from a browser,
+ * only the card's origin may post: CORS).
  *
  * The service checks the token with `GET /applications/@me` (the
- * application it is the bot of, and its `verify_key`: the public key typed
+ * application it is the bot of, and its `verify_key`: the public key sent
  * must be that one), finds the server among the bot's guilds (`GET
- * /users/@me/guilds`: the only one, or the one typed), registers the same
- * commands as Datalayer's own application on it (`PUT
+ * /users/@me/guilds`: the only one, or the one named), registers the
+ * commands on the application with its own bot token (`PUT
  * /applications/{id}/commands`, the definitions of `commands/commands.json`
  * beside the bundle), binds the installation at Datalayer
  * (`application_id:guild_id`), registers where deliveries are pushed, and
- * keeps the installation beside the others (`discord_installation`) and
- * what only a custom application has (`discord_custom_app`: its public key,
- * its bot token encrypted). It answers the Interactions Endpoint URL the
- * person then puts in the application's General Information:
+ * keeps the installation (`discord_installation`) and the application
+ * (`discord_custom_app`: its public key, its bot token encrypted). It
+ * answers the Interactions Endpoint URL the person then puts in the
+ * application's General Information:
  * `/discord/interactions/<application_id>`, verified with that
  * application's own public key ({@link customInteractionsRoute}); Discord's
  * PING there is answered once the application is known.
  *
+ * Every record is keyed by the application's id (an installation is
+ * `application_id:guild_id`), so two applications in one server share
+ * nothing.
+ *
  * Posting as that bot: {@link ApplicationPorts} gives each application its
- * own port (Datalayer's own, or one over the custom bot token), and the
- * worker handles each job *within* its application, so the one port the
- * worker holds posts as the right bot ({@link ApplicationPorts.contextPort}).
- * Hearing that bot: the gateway role runs one gateway connection per custom
- * application beside Datalayer's own ({@link CustomGateways}), reconciled
- * from the store every minute — started for a new application, stopped
- * when its installation ended at Datalayer (the owner's Disconnect on the
- * Ship tab: the key is refused, the installation is marked removed and the
+ * own port over its bot token, and the worker handles each job *within* its
+ * application, so the one port the worker holds posts as the right bot
+ * ({@link ApplicationPorts.contextPort}). Hearing that bot: the gateway
+ * role runs one gateway connection per application ({@link CustomGateways}),
+ * reconciled from the store every minute — started for a new application,
+ * stopped when its installation ended at Datalayer (the owner's Disconnect:
+ * the key is refused, the installation is marked removed and the
  * application's row dropped).
  */
 
@@ -87,6 +88,12 @@ export const CUSTOM_INTERACTIONS_ROUTE = "/discord/interactions/:applicationId";
 export const INSTALL_BODY_LIMIT = 16 * 1024;
 /** How often the custom applications are reconciled from the store, by default. */
 export const RECONCILE_MS = 60 * 1000;
+/** How long the ingress keeps an application's public key in memory. */
+export const KEY_TTL_MS = 60 * 1000;
+/** How long an unknown application id is refused without asking the store again. */
+export const UNKNOWN_TTL_MS = 5 * 1000;
+/** The most application ids kept in memory: past it the oldest is forgotten. */
+export const KEYS_KEPT = 10_000;
 
 const SNOWFLAKE = /^\d{17,20}$/;
 
@@ -219,7 +226,7 @@ export function httpDiscordAppPort(
   };
 }
 
-/** The command definitions beside the bundle (`commands/commands.json`), as Datalayer's own application registers them. */
+/** The command definitions beside the bundle (`commands/commands.json`), registered on each application at its install. */
 export async function commandDefinitions(): Promise<CommandDefinition[]> {
   return parseCommands(
     JSON.parse(
@@ -246,6 +253,8 @@ export type CustomInstallDependencies = Readonly<{
     "bind" | "self" | "setWebhook" | "uninstalled"
   >;
   logger: Logger;
+  /** The ingress's keys: the application answers its PING at once ({@link ApplicationKeys.keep}). */
+  keys?: Pick<ApplicationKeys, "keep">;
   now?: () => number;
 }>;
 
@@ -370,6 +379,7 @@ export async function installCustomApp(
     createdAt: new Date((dependencies.now ?? Date.now)()),
     publicKey: request.public_key.toLowerCase(),
   });
+  dependencies.keys?.keep(application.id, request.public_key.toLowerCase());
   logger.info("custom_install.bound", { installation: externalId });
   return {
     hostUid: bound.hostUid,
@@ -457,18 +467,62 @@ export function customInstallRoutes(
 }
 
 /**
- * The interactions endpoint of every custom application: the application
- * named in the path, verified with its own public key, answered as the
- * common endpoint answers Datalayer's own.
+ * The public key each application's interactions are verified with, as the
+ * ingress keeps it: read from the store once, then from memory for
+ * {@link KEY_TTL_MS} (an application dropped elsewhere is refused within
+ * that minute), so a verified interaction costs no store read. An id the
+ * store does not know is refused from memory for {@link UNKNOWN_TTL_MS}:
+ * unsigned requests for made-up ids do not each reach the store. An
+ * application's key never changes (the install checks it against Discord's
+ * `verify_key`), so a kept key is never a wrong one.
+ */
+export class ApplicationKeys {
+  readonly #kept = new Map<
+    string,
+    Readonly<{ publicKey: string | undefined; until: number }>
+  >();
+
+  constructor(
+    readonly store: Pick<DiscordStore, "customApp">,
+    readonly now: () => number = Date.now,
+  ) {}
+
+  /** The public key of one application, or `undefined` for one nobody brought. */
+  async of(applicationId: string): Promise<string | undefined> {
+    const kept = this.#kept.get(applicationId);
+    if (kept && kept.until > this.now()) return kept.publicKey;
+    const publicKey = (await this.store.customApp(applicationId))?.publicKey;
+    this.keep(applicationId, publicKey);
+    return publicKey;
+  }
+
+  /** Keep what the store says of one application: its key, or that it is unknown. */
+  keep(applicationId: string, publicKey: string | undefined): void {
+    this.#kept.delete(applicationId);
+    this.#kept.set(applicationId, {
+      publicKey,
+      until: this.now() + (publicKey ? KEY_TTL_MS : UNKNOWN_TTL_MS),
+    });
+    if (this.#kept.size > KEYS_KEPT)
+      this.#kept.delete(this.#kept.keys().next().value!);
+  }
+}
+
+/**
+ * The interactions endpoint of every application: the application named in
+ * the path, verified with its own public key. A path that names no
+ * application id, or one nobody brought, is refused (404) before the body
+ * is read.
  */
 export function customInteractionsRoute(
-  dependencies: Omit<InteractionDependencies, "applicationId" | "publicKey">,
+  dependencies: InteractionDependencies,
+  keys: Pick<ApplicationKeys, "of"> = new ApplicationKeys(dependencies.store),
 ) {
   return interactionsFor(dependencies, async (request) => {
     const applicationId = request.params?.applicationId ?? "";
     if (!SNOWFLAKE.test(applicationId)) return undefined;
-    const app = await dependencies.store.customApp(applicationId);
-    return app ? { applicationId, publicKey: app.publicKey } : undefined;
+    const publicKey = await keys.of(applicationId);
+    return publicKey ? { applicationId, publicKey } : undefined;
   });
 }
 
@@ -480,33 +534,28 @@ export type PortSettings = Readonly<{
 }>;
 
 /**
- * One Discord port per application: Datalayer's own, and one over each
- * custom application's bot token (made once, from the store). The worker
- * holds {@link contextPort}: a port that posts as whichever application the
- * job in hand is handled within ({@link within}), Datalayer's own outside
- * any job.
+ * One Discord port per application, over its bot token (made once, from the
+ * store). The worker holds {@link contextPort}: a port that posts as
+ * whichever application the job in hand is handled within ({@link within});
+ * outside any job there is no application to post as, and the port refuses.
  */
 export class ApplicationPorts {
   readonly #custom = new Map<string, DiscordPort>();
   readonly #context = new AsyncLocalStorage<string>();
 
   constructor(
-    readonly own: Readonly<{ applicationId: string; port: DiscordPort }>,
     readonly store: Pick<DiscordStore, "customApp">,
     readonly cipher: Pick<SecretCipher, "decrypt">,
     readonly make: (settings: PortSettings) => DiscordPort,
   ) {}
 
-  /** The port of one application; a custom application nobody connected is refused. */
+  /** The port of one application; an application nobody connected is refused. */
   async for(applicationId: string): Promise<DiscordPort> {
-    if (applicationId === this.own.applicationId) return this.own.port;
     const cached = this.#custom.get(applicationId);
     if (cached) return cached;
     const app = await this.store.customApp(applicationId);
     if (!app)
-      throw new Error(
-        `No custom Discord application ${applicationId} is connected.`,
-      );
+      throw new Error(`No Discord application ${applicationId} is connected.`);
     const port = this.make({
       applicationId,
       botToken: this.cipher.decrypt(app.botToken, customAppData(applicationId)),
@@ -525,19 +574,20 @@ export class ApplicationPorts {
     return this.#context.run(applicationId, work);
   }
 
-  /** The application in hand, or Datalayer's own. */
+  /** The application in hand; outside a job there is none. */
   get current(): string {
-    return this.#context.getStore() ?? this.own.applicationId;
+    const applicationId = this.#context.getStore();
+    if (!applicationId)
+      throw new Error("No Discord application is in hand: nothing to post as.");
+    return applicationId;
   }
 
   /** A port that posts as the application in hand. */
   contextPort(): DiscordPort {
-    const port = () => this.for(this.current);
+    const port = async () => this.for(this.current);
     return {
       addReaction: async (channelId, messageId, emoji) =>
         (await port()).addReaction(channelId, messageId, emoji),
-      authorize: async (code, redirectUri): Promise<BotAuthorization> =>
-        (await port()).authorize(code, redirectUri),
       botGuilds: async (after) => (await port()).botGuilds(after),
       channel: async (channelId): Promise<ChannelView> =>
         (await port()).channel(channelId),
@@ -561,7 +611,7 @@ export class ApplicationPorts {
   }
 }
 
-// --- hearing each bot: one gateway per custom application -------------------------
+// --- hearing each bot: one gateway per application -------------------------
 
 /** A gateway as the reconciler runs one: started once, stopped once. */
 export type RunningGateway = Readonly<{ start(): void; stop(): Promise<void> }>;
@@ -587,7 +637,7 @@ export type CustomGatewayDependencies = Readonly<{
 
 /**
  * The gateway connections of the custom applications, reconciled from the
- * store: one started per custom application with an active installation,
+ * store: one started per application with an active or paused installation,
  * stopped — and the application's row dropped — once its installation
  * ended at Datalayer (its key refused) or was removed here.
  */
@@ -616,9 +666,14 @@ export class CustomGateways {
   async reconcile(): Promise<void> {
     const { store, cipher, hosts, logger } = this.deps;
     const apps = await store.customApps();
-    const active = await store.installations("active");
+    // A paused installation keeps its application: it is resumed from
+    // Discord, through that application's own commands.
+    const bound = [
+      ...(await store.installations("active")),
+      ...(await store.installations("paused")),
+    ];
     for (const app of apps) {
-      const installations = active.filter(
+      const installations = bound.filter(
         (one) => one.applicationId === app.applicationId,
       );
       let live = 0;
@@ -654,8 +709,8 @@ export class CustomGateways {
           this.#start(app.applicationId, app.botToken);
         continue;
       }
-      // Every installation of the application ended, or none was active: the
-      // application is dropped; a new install from the Ship tab brings it back.
+      // Every installation of the application ended: the application is
+      // dropped; a new install brings it back.
       await this.#stop(app.applicationId);
       await store.deleteCustomApp(app.applicationId);
       this.deps.forget?.(app.applicationId);

@@ -74,14 +74,11 @@ jobs:
             done'
       - name: The image serves /healthz and /readyz
         run: |
-          # Test values, built here so that no secret scanner takes them for credentials.
-          application="$(printf '%s%s' 123456789 012345678)"
+          # A test key, built here so that no secret scanner takes it for a credential. No Discord
+          # application is set: the service holds none of its own.
           key="$(printf '0%.0s' $(seq 1 32) | base64)"
           docker run -d --name discord -p 3000:3000 \
             -e NODE_ENV=test -e DATALAYER_DISCORD_ROLE=all \
-            -e DATALAYER_DISCORD_APPLICATION_ID="$application" \
-            -e DATALAYER_DISCORD_PUBLIC_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-            -e DATALAYER_DISCORD_BOT_TOKEN=ci-only-not-a-bot-token -e DATALAYER_DISCORD_CLIENT_SECRET=ci-only \
             -e DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY="$key" \
             -e DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY_VERSION=1 \
             -e DATALAYER_DISCORD_APP_URL=https://discord.example -e DATALAYER_API_URL=https://run1.example \

@@ -46,7 +46,6 @@ import {
   type DiscordTurnRequest,
   type ThreadKey,
 } from "./domain.js";
-import { handleEvent, type EventJob } from "./events.js";
 import type { MessageJob } from "./gateway.js";
 import { newRenderId, type InteractionJob } from "./interactions.js";
 import { missingPermissions } from "./permissions.js";
@@ -109,7 +108,6 @@ const THREAD_TYPES = new Set([10, 11, 12]);
 export const THREAD_EXISTS = 160004;
 
 export type WorkerDependencies = Readonly<{
-  applicationId: string;
   store: DiscordStore;
   port: DiscordPort;
   cipher: SecretCipher;
@@ -147,12 +145,12 @@ export type WorkerDependencies = Readonly<{
   channels?: SessionChannelSource;
   /** This worker process: two copies of one job never both run a turn. */
   instance?: string;
-  /** A server Discord says is unknown: removed (`removal.ts`). */
-  removed?: (guildId: string) => Promise<unknown>;
+  /** A server Discord says an application's bot is not in: removed (`removal.ts`). */
+  removed?: (applicationId: string, guildId: string) => Promise<unknown>;
   /**
    * Which application a job is handled as (`custom-apps.ts`): `port` then
-   * posts with that application's bot token. Absent, every job is
-   * Datalayer's own application's.
+   * posts with that application's bot token. Absent (tests with one
+   * port), every job is handled with `port` as it is.
    */
   ports?: {
     within<T>(applicationId: string, work: () => Promise<T>): Promise<T>;
@@ -209,32 +207,31 @@ export class Worker {
       if (job.kind === "delivery")
         return this.deliveries.receive(job as DeliveryQueueJob);
       if (job.kind === "message") return this.message(job as MessageJob);
-      if (job.kind === "event") {
-        await handleEvent(job as EventJob, {
-          applicationId: this.deps.applicationId,
-          logger: this.deps.logger,
-          store: this.deps.store,
-        });
-        return;
-      }
       throw new Error(`A job of an unknown kind: ${job.kind}`);
     };
-    if (!this.deps.ports) return work();
-    return this.deps.ports.within(await this.#applicationOf(job), work);
+    const applicationId = await this.#applicationOf(job);
+    if (!this.deps.ports || !applicationId) return work();
+    return this.deps.ports.within(applicationId, work);
   }
 
-  /** The application a job belongs to: Datalayer's own unless the job names another. */
-  async #applicationOf(job: Readonly<{ kind: string }>): Promise<string> {
+  /**
+   * The application a job belongs to: the one it names, or its
+   * installation's. A delivery of no installation here has none, and is
+   * dropped by its handler without a word to Discord.
+   */
+  async #applicationOf(
+    job: Readonly<{ kind: string }>,
+  ): Promise<string | undefined> {
     if (job.kind === "interaction")
       return (job as InteractionJob).key.applicationId;
     if (job.kind === "message") return (job as MessageJob).applicationId;
-    if (job.kind === "delivery") {
-      const installation = await this.deps.store.installationByHost(
-        (job as DeliveryQueueJob).hostUid,
-      );
-      return installation?.applicationId ?? this.deps.applicationId;
-    }
-    return this.deps.applicationId;
+    if (job.kind === "delivery")
+      return (
+        await this.deps.store.installationByHost(
+          (job as DeliveryQueueJob).hostUid,
+        )
+      )?.applicationId;
+    return undefined;
   }
 
   async interaction(job: InteractionJob): Promise<void> {
@@ -274,7 +271,7 @@ export class Worker {
       return await say("This request is not one @Datalayer answers yet.");
     } catch (error) {
       if (error instanceof DiscordError && error.code === UNKNOWN_GUILD) {
-        await this.deps.removed?.(job.key.guildId);
+        await this.deps.removed?.(job.key.applicationId, job.key.guildId);
         return;
       }
       if (error instanceof DiscordError && error.noAccess) {
@@ -443,7 +440,7 @@ export class Worker {
       }
     } catch (error) {
       if (error instanceof DiscordError && error.code === UNKNOWN_GUILD) {
-        await this.deps.removed?.(job.guildId);
+        await this.deps.removed?.(job.applicationId, job.guildId);
         return;
       }
       if (error instanceof DiscordError && error.noAccess) {

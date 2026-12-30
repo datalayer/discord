@@ -150,7 +150,7 @@ export type DeliveryDependencies = Readonly<{
   asPerson: AsPerson;
   logger: Logger;
   /** A server Discord says is unknown: removed. */
-  removed?: (guildId: string) => Promise<unknown>;
+  removed?: (applicationId: string, guildId: string) => Promise<unknown>;
 }>;
 
 export class DeliveryHandler {
@@ -209,7 +209,10 @@ export class DeliveryHandler {
       }
     } catch (error) {
       if (error instanceof DiscordError && error.code === 10004) {
-        await this.deps.removed?.(installation.guildId);
+        await this.deps.removed?.(
+          installation.applicationId,
+          installation.guildId,
+        );
         return;
       }
       throw error;

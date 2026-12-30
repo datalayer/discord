@@ -2,8 +2,11 @@ import { MemoryWorkQueue } from "@datalayer/agent-runtimes/lib/portable/hosts";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  CUSTOM_INTERACTIONS_ROUTE,
+  customInteractionsRoute,
+} from "../../src/custom-apps.js";
+import {
   componentOf,
-  interactionsRoute,
   NOT_TAKEN,
   RESPONSE,
   UNKNOWN_COMPONENT,
@@ -15,6 +18,7 @@ import { MemoryStore } from "../../src/store.js";
 import {
   ALICE,
   APPLICATION,
+  broughtApp,
   CHANNEL,
   FakeHosts,
   GUILD,
@@ -68,7 +72,7 @@ function askCommand(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("POST /discord/interactions (DC-102)", () => {
+describe("POST /discord/interactions/<application id> (DC-102)", () => {
   let close: (() => Promise<void>) | undefined;
   afterEach(async () => {
     await close?.();
@@ -86,14 +90,15 @@ describe("POST /discord/interactions (DC-102)", () => {
     const queue = new RecordingQueue();
     const store = shared.store ?? new MemoryStore();
     const lines: string[] = [];
+    const cipher = shared.cipher ?? testCipher();
+    // The application a person brought: verified with its own key.
+    await broughtApp(store, cipher, key.publicKey);
     const served = await serve({
-      "POST /discord/interactions": interactionsRoute({
-        applicationId: APPLICATION,
-        cipher: shared.cipher ?? testCipher(),
+      [`POST ${CUSTOM_INTERACTIONS_ROUTE}`]: customInteractionsRoute({
+        cipher,
         hosts: shared.hosts ?? new FakeHosts().client,
         logger: quietLogger(lines),
         now: () => now,
-        publicKey: key.publicKey,
         queue,
         store,
       }),
@@ -106,7 +111,7 @@ describe("POST /discord/interactions (DC-102)", () => {
         "x-signature-timestamp": String(Math.floor(now / 1000)),
       },
     ) =>
-      fetch(`${served.url}/discord/interactions`, {
+      fetch(`${served.url}/discord/interactions/${APPLICATION}`, {
         body,
         headers: { "content-type": "application/json", ...headers },
         method: "POST",
