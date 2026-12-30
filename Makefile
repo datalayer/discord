@@ -39,6 +39,9 @@
 #        turn of that session (src/session-channels.ts). Needs ai-agents with channel posts and Discord
 #        session channels.
 # 0.1.14: brought applications only — no Discord application of the service's own, no DATALAYER_DISCORD_APPLICATION_ID, _PUBLIC_KEY, _BOT_TOKEN or _CLIENT_SECRET.
+#        Every sentence names the application it is said by (its own mention; its name in command descriptions and a modal's title):
+#        an application connected before is installed again, which keeps its name and registers its commands anew; until then its
+#        interactions are refused. The removal reconciliation runs a few minutes after a worker starts, then daily. agent-runtimes 1.14.26.
 VERSION ?= 0.1.14
 REGISTRY ?= $(DATALAYER_DOCKER_REGISTRY)
 EXPORT := $(HOME)/.cache/discord-export-$(shell git rev-parse --short HEAD)

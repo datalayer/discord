@@ -121,6 +121,36 @@ export async function reconcile(
   return removed;
 }
 
+/** How long after a worker starts its first reconciliation runs, before the jitter. */
+export const FIRST_RECONCILE_MS = 3 * 60 * 1000;
+/** The jitter added to the first reconciliation: workers started together do not ask Discord together. */
+export const FIRST_RECONCILE_JITTER_MS = 2 * 60 * 1000;
+/** How often the reconciliation runs after its first. */
+export const RECONCILE_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Run the reconciliation a few minutes after the worker starts, then daily
+ * from its start. A worker replaced more often than daily still reconciles:
+ * waiting a whole day for the first run, it never would. Answers how to
+ * stop both.
+ */
+export function scheduleReconcile(
+  run: () => void,
+  random: () => number = Math.random,
+): () => void {
+  const first = setTimeout(
+    run,
+    FIRST_RECONCILE_MS + Math.floor(random() * FIRST_RECONCILE_JITTER_MS),
+  );
+  const every = setInterval(run, RECONCILE_EVERY_MS);
+  first.unref();
+  every.unref();
+  return () => {
+    clearTimeout(first);
+    clearInterval(every);
+  };
+}
+
 /** Delete the rows of servers removed more than 24 hours ago: how many servers. */
 export async function purgeRemoved(
   dependencies: RemovalDependencies,

@@ -39,7 +39,12 @@ import { systemTimers, webSocket } from "./gateway.js";
 import { LOG_SALT } from "./observability.js";
 import { DiscordRateLimiter } from "./rate-limit.js";
 import { PLACE_ROUTE, POST_ROUTE, postRoutes } from "./posts.js";
-import { purgeRemoved, reconcile, removeInstallation } from "./removal.js";
+import {
+  purgeRemoved,
+  reconcile,
+  removeInstallation,
+  scheduleReconcile,
+} from "./removal.js";
 import { createResources } from "./resources.js";
 import { createHttpServer, type Routes } from "./server.js";
 import { SessionChannels } from "./session-channels.js";
@@ -193,6 +198,7 @@ if (role === "gateway" || role === "all") {
 
 const timers: NodeJS.Timeout[] = [];
 let stopPoller = (): void => {};
+let stopReconcile = (): void => {};
 if (role === "worker" || role === "all") {
   const worker = new Worker({
     agent,
@@ -253,7 +259,7 @@ if (role === "worker" || role === "all") {
       logger.error("removal.failed", { error });
     }
   };
-  timers.push(setInterval(() => void daily(), 24 * 60 * 60 * 1000));
+  stopReconcile = scheduleReconcile(() => void daily());
   timers.push(
     setInterval(
       () => void purgeRemoved(removal).catch(() => undefined),
@@ -282,6 +288,7 @@ const close = async (): Promise<void> => {
   if (closing) return;
   closing = true;
   timers.forEach(clearInterval);
+  stopReconcile();
   stopPoller();
   await customGateways?.stop();
   server.close();

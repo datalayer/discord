@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DiscordError } from "../../src/discord-port.js";
 import {
+  FIRST_RECONCILE_JITTER_MS,
+  FIRST_RECONCILE_MS,
   purgeRemoved,
   reconcile,
+  RECONCILE_EVERY_MS,
   removeInstallation,
+  scheduleReconcile,
 } from "../../src/removal.js";
 import { MemoryStore } from "../../src/store.js";
 import { UNKNOWN_GUILD, Worker } from "../../src/worker.js";
@@ -251,5 +255,49 @@ describe("removal (DC-107)", () => {
     );
     expect(h.port.calls.length).toBe(before);
     expect(h.agent.started).toHaveLength(0);
+  });
+});
+
+describe("when the reconciliation runs", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("runs once a few minutes after the worker starts, jittered, then daily: a worker replaced within a day still reconciles", () => {
+    vi.useFakeTimers();
+    for (const [random, first] of [
+      [0, FIRST_RECONCILE_MS],
+      [0.5, FIRST_RECONCILE_MS + FIRST_RECONCILE_JITTER_MS / 2],
+    ] as const) {
+      let runs = 0;
+      const stop = scheduleReconcile(
+        () => (runs += 1),
+        () => random,
+      );
+      vi.advanceTimersByTime(first - 1);
+      expect(runs).toBe(0);
+      vi.advanceTimersByTime(1);
+      expect(runs).toBe(1);
+      // Daily from the start, not from the first run.
+      vi.advanceTimersByTime(RECONCILE_EVERY_MS - first);
+      expect(runs).toBe(2);
+      vi.advanceTimersByTime(RECONCILE_EVERY_MS);
+      expect(runs).toBe(3);
+      stop();
+      vi.advanceTimersByTime(2 * RECONCILE_EVERY_MS);
+      expect(runs).toBe(3);
+    }
+    // Within minutes, never a day.
+    expect(FIRST_RECONCILE_MS + FIRST_RECONCILE_JITTER_MS).toBeLessThanOrEqual(
+      5 * 60 * 1000,
+    );
+  });
+
+  it("does not run at all once stopped before its first", () => {
+    vi.useFakeTimers();
+    let runs = 0;
+    scheduleReconcile(() => (runs += 1))();
+    vi.advanceTimersByTime(2 * RECONCILE_EVERY_MS);
+    expect(runs).toBe(0);
   });
 });
