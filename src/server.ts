@@ -16,13 +16,16 @@ export type Route = (
 ) => Promise<void>;
 
 /**
- * Routes by `"<METHOD> <path>"`, the path without its query. A path's last
- * segment may be a parameter (`/datalayer/deliveries/:hostUid`): it matches
- * one non-empty segment, handed to the route as `request.params`.
+ * Routes by `"<METHOD> <path>"`, the path without its query. A segment of
+ * the path may be a parameter (`/datalayer/deliveries/:hostUid`,
+ * `/datalayer/deliveries/:hostUid/post`): it matches one non-empty, plain
+ * segment, handed to the route as `request.params`.
  */
 export type Routes = Readonly<Record<string, Route>>;
 
-/** The route for a request, and its parameter when the route names one. */
+const PLAIN_SEGMENT = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** The route for a request, and its parameters when the route names some. */
 export function routeOf(
   routes: Routes,
   method: string | undefined,
@@ -30,13 +33,22 @@ export function routeOf(
 ): { route: Route; params?: Record<string, string> } | undefined {
   const exact = routes[`${method} ${path}`];
   if (exact) return { route: exact };
-  const cut = path.lastIndexOf("/");
-  const segment = path.slice(cut + 1);
-  if (cut <= 0 || !/^[A-Za-z0-9_-]{1,128}$/.test(segment)) return undefined;
-  const prefix = `${method} ${path.slice(0, cut)}/:`;
-  for (const [key, route] of Object.entries(routes))
-    if (key.startsWith(prefix) && !key.slice(prefix.length).includes("/"))
-      return { params: { [key.slice(prefix.length)]: segment }, route };
+  const segments = path.split("/");
+  for (const [key, route] of Object.entries(routes)) {
+    const [keyMethod, keyPath = ""] = key.split(" ");
+    if (keyMethod !== method || !keyPath.includes("/:")) continue;
+    const pattern = keyPath.split("/");
+    if (pattern.length !== segments.length) continue;
+    const params: Record<string, string> = {};
+    const matches = pattern.every((part, at) => {
+      const segment = segments[at] ?? "";
+      if (!part.startsWith(":")) return part === segment;
+      if (!PLAIN_SEGMENT.test(segment)) return false;
+      params[part.slice(1)] = segment;
+      return true;
+    });
+    if (matches) return { params, route };
+  }
   return undefined;
 }
 
@@ -45,8 +57,9 @@ export function routeOf(
  * on every role; the ingress adds Discord's routes (`POST
  * /discord/interactions`, DC-102; `GET /discord/install`, `GET
  * /discord/oauth/callback`, `POST /discord/events`, DC-103; `POST
- * /datalayer/deliveries/:hostUid`, DC-301). Anything else
- * is 404; a route that throws answers 500 and says nothing more.
+ * /datalayer/deliveries/:hostUid`, DC-301, with its `/post` and `/place`).
+ * Anything else is 404; a route that throws answers 500 and says nothing
+ * more.
  */
 export function createHttpServer(
   checks: ReadinessChecks,

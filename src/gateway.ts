@@ -121,6 +121,8 @@ export function mentions(message: GatewayMessage, botId: string): boolean {
  * mention is what reaches it.
  */
 export function answers(message: GatewayMessage, botId: string): boolean {
+  // Never its own message, whatever posted it (an answer, an agent's post).
+  if (message.author.id === botId) return false;
   if (message.author.bot || message.webhook_id) return false;
   if (!PERSON_TYPES.has(message.type ?? 0)) return false;
   if (!message.guild_id) return true;

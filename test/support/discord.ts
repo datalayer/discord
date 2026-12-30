@@ -179,11 +179,18 @@ export class FakePort implements DiscordPort {
     this.#record("guildName", [guildId]);
     return `Server ${guildId.slice(-3)}`;
   }
-  /** The channels the bot can read: a text channel unless set. */
+  /** The channels the bot can read: a text channel of the test server unless set. */
   readonly channels = new Map<string, ChannelView>();
   async channel(channelId: string): Promise<ChannelView> {
     this.#record("channel", [channelId]);
-    return this.channels.get(channelId) ?? { id: channelId, type: 0 };
+    return (
+      this.channels.get(channelId) ?? {
+        guildId: GUILD,
+        id: channelId,
+        name: "general",
+        type: 0,
+      }
+    );
   }
   async addReaction(
     channelId: string,

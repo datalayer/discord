@@ -448,6 +448,12 @@ describe("the gateway role (DC-201)", () => {
       8,
     );
     await dispatch(message({ id: id(706), webhook_id: id(97) }), 9);
+    // Its own message, mentioning itself (an agent's post echoed back):
+    // ignored by its id alone.
+    await dispatch(
+      message({ author: { id: BOT }, id: id(709), mentions: [{ id: BOT }] }),
+      12,
+    );
     await dispatch(message({ id: id(707), type: 7 }), 10);
     expect(queued.map((one) => one.key)).toEqual([
       `message:${id(700)}`,

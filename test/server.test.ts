@@ -85,4 +85,34 @@ describe("routes with a parameter (DC-301)", () => {
       route: deliveries,
     });
   });
+
+  it("matches a parameter inside the path: an installation's post and place routes", () => {
+    const deliveries: Route = async () => {};
+    const post: Route = async () => {};
+    const place: Route = async () => {};
+    const routes = {
+      "POST /datalayer/deliveries/:hostUid": deliveries,
+      "POST /datalayer/deliveries/:hostUid/place": place,
+      "POST /datalayer/deliveries/:hostUid/post": post,
+    };
+    expect(
+      routeOf(routes, "POST", "/datalayer/deliveries/host-1/post"),
+    ).toEqual({ params: { hostUid: "host-1" }, route: post });
+    expect(
+      routeOf(routes, "POST", "/datalayer/deliveries/host-1/place"),
+    ).toEqual({ params: { hostUid: "host-1" }, route: place });
+    expect(routeOf(routes, "POST", "/datalayer/deliveries/host-1")).toEqual({
+      params: { hostUid: "host-1" },
+      route: deliveries,
+    });
+    expect(routeOf(routes, "POST", "/datalayer/deliveries/host-1/other")).toBe(
+      undefined,
+    );
+    expect(routeOf(routes, "POST", "/datalayer/deliveries//post")).toBe(
+      undefined,
+    );
+    expect(routeOf(routes, "GET", "/datalayer/deliveries/host-1/post")).toBe(
+      undefined,
+    );
+  });
 });

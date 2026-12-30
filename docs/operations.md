@@ -23,7 +23,7 @@ one.
 | `DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY`         | yes                                                     | Base64 of 32 bytes: the AES-256-GCM key host keys and interaction tokens are encrypted with at rest.                                                                          |
 | `DATALAYER_DISCORD_TOKEN_ENCRYPTION_KEY_VERSION` | yes                                                     | The key's version, kept beside every value it encrypted.                                                                                                                      |
 | `DATALAYER_DISCORD_APP_URL`                      | yes                                                     | This service's public HTTPS origin: the install page, the OAuth callback and the delivery webhook live under it.                                                              |
-| `DATALAYER_API_URL`                              | yes                                                     | Datalayer's API origin (HTTPS), where ai-agents' host routes answer (run1 for the pilot).                                                                                       |
+| `DATALAYER_API_URL`                              | yes                                                     | Datalayer's API origin (HTTPS), where ai-agents' host routes answer (run1 for the pilot).                                                                                     |
 | `DATALAYER_WEB_URL`                              | yes                                                     | Datalayer's web origin (HTTPS): `/hosts/link`, `/hosts/open`, `/docs/agents/channels/discord`.                                                                                |
 | `DATALAYER_DELIVERY_POLL_SECONDS`                | no (30)                                                 | How often a worker reads the outbox; 0 never.                                                                                                                                 |
 
@@ -43,6 +43,40 @@ Datalayer whether each server's webhook must be registered again
 same address and keeps the new secret where the old one was (the kit's
 `DeliveryRenewal`; a failure is logged as `delivery.not_renewed` and tried
 again the next hour, the outbox carrying the deliveries meanwhile).
+
+## An agent's own posts
+
+The ingress answers two more signed routes beside the delivery webhook, at
+once and without the queue (`src/posts.ts`):
+
+- `POST /datalayer/deliveries/<host>/post`: one new message in a channel.
+  `200 {"ok": true, "id", "place": {"id", "name"}, "duplicate"}`.
+- `POST /datalayer/deliveries/<host>/place`: a channel's name and whether
+  the bot may write there. `200 {"ok": true, "place", "member"}`.
+
+Both are verified as a push is (the timestamp within five minutes, the
+signature in constant time) and the request must name the key the
+registration was answered: an installation whose secret was kept without a
+key is refused (401) until its webhook is registered again. A request is at
+most 16 KB. A refusal is `{"ok": false, "error", "detail"}`:
+`unknown_installation` 404, `not_verified` 401, `invalid` 422, `too_long`
+422 (the text and the line naming the agent exceed Discord's 2000),
+`mass_mentions` 422, `direct_refused` 403, `not_in_place` 409 (the channel
+is not a text or announcement channel of this server, or the bot cannot read
+or write in it), `rate_limited` 429 with `retry_after` (Discord still
+answered 429 after the port's two retries), `provider` 502.
+
+The same key posts once (`post:<host>:<key>` in the collection's claims): a
+second request answers `duplicate` and posts nothing; the first message's id
+is answered while the replica that posted it remembers it, else empty. When
+Discord fails the claim is released, so the same key may be sent again. A
+channel read from Discord is kept in memory for five minutes (500 at most,
+per replica). `member` says the channel is this server's, a text or
+announcement channel the bot reads, and that the installation was granted
+View Channel and Send Messages; a channel that denies the bot itself shows
+at the post, as `not_in_place`. The logs name the installation, the channel
+and the post (`post.sent`, `post.refused` with the refusal's code), never
+the text.
 
 ## Roles and health
 

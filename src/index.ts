@@ -40,6 +40,7 @@ import { interactionsRoute } from "./interactions.js";
 import { CALLBACK_PATH, INSTALL_PATH, oauthRoutes } from "./oauth.js";
 import { LOG_SALT } from "./observability.js";
 import { DiscordRateLimiter } from "./rate-limit.js";
+import { PLACE_ROUTE, POST_ROUTE, postRoutes } from "./posts.js";
 import { purgeRemoved, reconcile, removeInstallation } from "./removal.js";
 import { createResources } from "./resources.js";
 import { createHttpServer, type Routes } from "./server.js";
@@ -147,6 +148,13 @@ const routes: Routes =
           store,
           webUrl: config.DATALAYER_WEB_URL,
         });
+        // An agent's own posts: asked by Datalayer, signed as a delivery is.
+        const posts = postRoutes({
+          cipher,
+          logger,
+          portOf: (applicationId) => ports.for(applicationId),
+          store,
+        });
         return {
           [`GET ${CALLBACK_PATH}`]: oauth.callback,
           "POST /discord/events": eventsRoute({
@@ -169,6 +177,8 @@ const routes: Routes =
             deliverySinkOf(store, cipher),
             enqueueDelivery,
           ),
+          [`POST ${POST_ROUTE}`]: posts.post,
+          [`POST ${PLACE_ROUTE}`]: posts.place,
           // The applications people bring (custom-apps.ts): their install
           // from the Ship card, and each one's interactions by its id.
           ...customInstallRoutes({

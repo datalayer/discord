@@ -14,7 +14,10 @@ export type MessageBody = Readonly<{
   embeds?: readonly unknown[];
   components?: readonly unknown[];
   flags?: number;
-  allowed_mentions: Readonly<{ parse: readonly string[]; users?: string[] }>;
+  allowed_mentions: Readonly<{
+    parse: readonly string[];
+    users?: readonly string[];
+  }>;
   /** A reply to a message (a bot message answering a person's, DC-202). */
   message_reference?: Readonly<{
     message_id: string;
@@ -22,11 +25,16 @@ export type MessageBody = Readonly<{
   }>;
 }>;
 
-/** A channel as the bot reads it: its type, and a thread's parent. */
+/**
+ * A channel as the bot reads it: its type, a thread's parent, and, of a
+ * server's channel, its name and its server.
+ */
 export type ChannelView = Readonly<{
   id: string;
   type: number;
   parentId?: string;
+  name?: string;
+  guildId?: string;
 }>;
 
 export type SentMessage = Readonly<{ id: string; channelId: string }>;
@@ -37,6 +45,8 @@ export class DiscordError extends Error {
     readonly status: number,
     readonly code: number | undefined,
     readonly route: string,
+    /** How long Discord asked to wait, in seconds: a 429 still refused after the retries. */
+    readonly retryAfter?: number,
   ) {
     super(`Discord answered ${status} to ${route}${code ? ` (${code})` : ""}`);
   }
@@ -151,6 +161,7 @@ export class HttpDiscordPort implements DiscordPort {
           response.status,
           typeof json.code === "number" ? json.code : undefined,
           route,
+          wait === undefined ? undefined : Math.ceil(wait / 1000),
         );
       return json as T;
     }
@@ -241,11 +252,15 @@ export class HttpDiscordPort implements DiscordPort {
       id: string;
       type: number;
       parent_id?: string | null;
+      name?: string | null;
+      guild_id?: string | null;
     }>("GET", `/channels/${channelId}`, `channel:${channelId}`, { bot: true });
     return {
       id: channel.id,
       type: channel.type,
       ...(channel.parent_id ? { parentId: channel.parent_id } : {}),
+      ...(channel.name ? { name: channel.name } : {}),
+      ...(channel.guild_id ? { guildId: channel.guild_id } : {}),
     };
   }
 

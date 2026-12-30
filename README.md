@@ -12,9 +12,9 @@ The user and administrator documentation is at [datalayer.ai/docs/agents/channel
 
 There are two applications, both owned by a Discord **team**, never by a personal account (verification later asks for the team owner's identity):
 
-| Application     | Used for                                                 | Public bot | Endpoints                              |
-| --------------- | -------------------------------------------------------- | ---------- | -------------------------------------- |
-| `Datalayer Dev` | Development, on run1 (`https://discord-dev.datalayer.run`) | off        | `https://discord-dev.datalayer.run`    |
+| Application     | Used for                                                   | Public bot | Endpoints                                |
+| --------------- | ---------------------------------------------------------- | ---------- | ---------------------------------------- |
+| `Datalayer Dev` | Development, on run1 (`https://discord-dev.datalayer.run`) | off        | `https://discord-dev.datalayer.run`      |
 | `Datalayer`     | The run1 pilot, the service deployed beside Slack's        | on         | the service's host name on run1 (DC-501) |
 
 Do the steps below once for each application. Keep every value you copy in a password manager until it reaches `.env` (development) or the Secret (run1); never paste one into an issue, a chat, a commit or the shell's history.
@@ -173,6 +173,10 @@ An agent's owner ships any of their agents to a server from Datalayer (Settings 
 - Neither: the agent answers in direct messages only, where `/datalayer app` picks among the server's agents (the default first).
 
 A channel can also be turned off (`deny`): nobody answers there. The worker resolves each prompt with agent-runtimes' shared `resolveApplication` over the installation it reads before each prompt (`GET /api/ai-agents/v1/agents/hosts/self`, one call): in a channel, a thread's own agent or `/ask application:` naming another than the one shipped there is refused privately, and a channel no agent was shipped to says its own channel id, so its owner can ship one there. ai-agents checks the same rule at every host credential exchange (`place_allows`): nothing in this service authorizes alone. The agent CLI drives the same from a terminal: `agent channels discord ls|install|channel|pause|resume|uninstall|post` (agent-runtimes).
+
+### An agent posts on its own
+
+An agent may post a new message in a channel of the server without being asked there. Datalayer decides whether it may (the agent's rules, an approval, the rate limits) and then asks this service, signed as a delivery is: `POST /datalayer/deliveries/<host>/post`. The service posts one new top-level message in a text or announcement channel of that server, never in a thread or a direct message, with a small last line naming the agent (`-# <agent> · an agent on Datalayer`), and answers the message's id. The same key posts once. A text that would notify many (`@everyone`, `@here`, a role, more than 5 people) is refused unless Datalayer allowed it, and Discord is told whom the post may ping (`allowed_mentions`). The text with its last line must fit Discord's 2000 characters. `POST /datalayer/deliveries/<host>/place` answers a channel's name and whether the bot may write there. The bot never answers its own messages, so a post starts no turn. From a terminal, the installation's owner posts as the agent with `agent channels discord post`.
 
 User and administrator documentation is published at [datalayer.ai/docs/agents/channels/discord](https://datalayer.ai/docs/agents/channels/discord).
 

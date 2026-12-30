@@ -33,7 +33,10 @@
 # 0.1.12: any agent shipped to one channel or to any channel (agent-runtimes 1.14.20's portable hosts:
 #        resolveApplication, the any-channel deployment, not-shipped-here); `/datalayer app` in a direct
 #        message only; hosts at /agents/hosts.
-VERSION ?= 0.1.12
+# 0.1.13: an agent posts to a channel on its own — the signed routes /datalayer/deliveries/<host>/post and
+#        /place (one new message in a text channel of the server, the same key posted once, mentions of
+#        many refused and held by allowed_mentions); needs ai-agents with channel posts.
+VERSION ?= 0.1.13
 REGISTRY ?= $(DATALAYER_DOCKER_REGISTRY)
 EXPORT := $(HOME)/.cache/discord-export-$(shell git rev-parse --short HEAD)
 
