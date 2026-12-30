@@ -885,7 +885,10 @@ const EXCHANGED = (API: string) => ({
   expires_in: 900,
   host_uid: "host-1",
   principal_uid: "principal-alice",
-  session_api: { agent: "agent-1", url: `${API}/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions` },
+  session_api: {
+    agent: "agent-1",
+    url: `${API}/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions`,
+  },
   success: true,
   token_type: "Bearer",
 });
@@ -921,7 +924,9 @@ describe("/ask through the real clients (DC-105)", () => {
         return Response.json({ channel_id: CHANNEL, id: original });
       if (url.endsWith("/agents/hosts/self/token"))
         return Response.json(EXCHANGED("https://run1.datalayer.run"));
-      if (url.endsWith("/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions"))
+      if (
+        url.endsWith("/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions")
+      )
         return STREAM(session, "Option B ", "is safer.");
       if (url.endsWith(`/agents/hosts/sessions/${session}`) && method === "PUT")
         return Response.json({ success: true });
@@ -977,7 +982,9 @@ describe("/ask through the real clients (DC-105)", () => {
       }
       if (url.endsWith("/agents/hosts/self/token"))
         return Response.json(EXCHANGED("https://run1.datalayer.run"));
-      if (url.endsWith("/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions"))
+      if (
+        url.endsWith("/rt-1/api/v1/agents/01JAGENTDESK0000000000000A/sessions")
+      )
         return STREAM(session, "Option B ", "is safer.");
       if (url.endsWith(`/agents/hosts/sessions/${session}`))
         return Response.json({ success: true });
