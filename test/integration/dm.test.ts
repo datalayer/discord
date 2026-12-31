@@ -1,11 +1,21 @@
+import { HostKeyCredentials } from "@datalayer/agent-runtimes/lib/portable/hosts";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   deliverySecretData,
   type DeliveryQueueJob,
 } from "../../src/deliveries.js";
-import { DIRECT, targetOf, type ThreadKey } from "../../src/domain.js";
+import {
+  DIRECT,
+  discordShape,
+  externalIdOf,
+  hostKeyLookup,
+  targetOf,
+  type DiscordTurn,
+  type ThreadKey,
+} from "../../src/domain.js";
 import type { MessageJob } from "../../src/gateway.js";
+import type { InteractionJob } from "../../src/interactions.js";
 import { NO_MENTIONS } from "../../src/render.js";
 import { WAITING } from "../../src/worker.js";
 import { refusalWords, WORDS } from "../../src/words.js";
@@ -18,8 +28,10 @@ import {
   id,
   installation,
   presentation,
+  testCipher,
 } from "../support/discord.js";
-import { connected, harness, type Harness } from "../support/worker.js";
+import { MemoryStore } from "../../src/store.js";
+import { connected, harness, press, type Harness } from "../support/worker.js";
 
 /**
  * Direct messages to the bot (DC-203): a DM names no server, so it goes to
@@ -255,5 +267,230 @@ describe("direct messages (DC-203)", () => {
     const card = JSON.stringify(posted[0]?.args[1]);
     expect(card).toContain("Approve");
     expect(card).toContain("Reject");
+  });
+});
+
+/**
+ * The same direct messages through the service's own credential exchange
+ * (`HostKeyCredentials` over `hostKeyLookup`, as `index.ts` wires them):
+ * a DM's key names no server, so the exchange is made with the key of the
+ * installation the worker resolved from the person's link.
+ */
+describe("direct messages through the host key exchange", () => {
+  const API = "https://datalayer.test";
+  let h: Harness;
+  /** The exchanges asked of Datalayer: the host key and the body of each. */
+  let exchanges: Array<{ hostKey: string | null; body: unknown }>;
+  /** The store's reads of an installation, counted. */
+  let reads: number;
+
+  beforeEach(async () => {
+    exchanges = [];
+    reads = 0;
+    const cipher = testCipher();
+    const store = new MemoryStore();
+    const installationOf = store.installation.bind(store);
+    store.installation = async (...args) => {
+      reads += 1;
+      return installationOf(...args);
+    };
+    const credentials = new HostKeyCredentials<DiscordTurn>(
+      API,
+      hostKeyLookup(cipher),
+      discordShape,
+      async (_url, init) => {
+        const body = JSON.parse(init?.body as string) as {
+          deployment_uid: string;
+        };
+        exchanges.push({
+          body,
+          hostKey: new Headers(init?.headers).get("x-datalayer-host-key"),
+        });
+        return Response.json({
+          access_token: "host-token",
+          deployment: {
+            agentspec_name: "Writer",
+            agentspec_uid: "spec-1",
+            uid: body.deployment_uid,
+            version: 1,
+          },
+          exp: 0,
+          expires_in: 900,
+          host_uid: "host-1",
+          principal_uid: "principal-alice",
+          session_api: { agent: "writer", url: `${API}/sessions` },
+          token_type: "Bearer",
+        });
+      },
+    );
+    h = harness(store, undefined, cipher, undefined, credentials);
+    await connected(h);
+    await h.store.setLinked(APPLICATION, GUILD, ALICE, true);
+    h.hosts.self = {
+      ...h.hosts.self,
+      anywhere: "",
+      defaultDeployment: "deployment-2",
+    };
+  });
+
+  const said = () =>
+    [...h.port.bodies("createMessage"), ...h.port.bodies("editMessage")].map(
+      (one) => JSON.stringify(one),
+    );
+
+  it("answers a direct message with the key of the server the person is linked in, read from no store", async () => {
+    await h.worker.handle(dm());
+    expect(said().join()).not.toContain("could not finish");
+    expect(said().join()).toContain("Hello.");
+    expect(h.agent.started).toHaveLength(1);
+    expect(exchanges[0]).toEqual({
+      body: {
+        deployment_uid: "deployment-2",
+        external_user_id: ALICE,
+        place: { id: DM, kind: "direct" },
+      },
+      hostKey: "dlhk_test_key",
+    });
+    // The DM's key still names no server; its installation is the linked one.
+    const [turn] = h.agent.started;
+    expect(turn?.provenance.key.guildId).toBe(DIRECT);
+    expect(turn?.provenance.installation).toEqual({
+      applicationId: APPLICATION,
+      guildId: GUILD,
+      hostKey: (await h.store.installation(APPLICATION, GUILD))?.hostKey,
+      state: "active",
+    });
+  });
+
+  it("reads no installation for the exchange, in a server or in a direct message", async () => {
+    await h.worker.handle(dm());
+    const direct = reads;
+    reads = 0;
+    h.hosts.self = { ...h.hosts.self, anywhere: "deployment-1" };
+    await h.worker.handle(h.job({ n: 930 }));
+    expect(exchanges.length).toBeGreaterThanOrEqual(2);
+    expect(exchanges.at(-1)?.hostKey).toBe("dlhk_test_key");
+    // One read each: the worker's own, to find the installation.
+    expect(direct).toBe(1);
+    expect(reads).toBe(1);
+  });
+
+  it("exchanges with the server the person chose among several, never another's key", async () => {
+    await h.store.saveInstallation({
+      ...installation(h.cipher, { guildId: OTHER }),
+      hostKey: h.cipher.encrypt(
+        "dlhk_other_key",
+        externalIdOf(APPLICATION, OTHER),
+      ),
+    });
+    await h.store.setLinked(APPLICATION, OTHER, ALICE, true);
+    await h.store.setDirectChoice(APPLICATION, ALICE, OTHER);
+    await h.worker.handle(dm({}, 931));
+    expect(exchanges.map((one) => one.hostKey)).toEqual(["dlhk_other_key"]);
+  });
+
+  it("exchanges nothing for a person linked nowhere, whatever their message says", async () => {
+    await h.worker.handle(
+      dm(
+        {
+          authorId: BOB,
+          authorName: "bob",
+          content: `guild ${GUILD} installation ${APPLICATION}:${GUILD}`,
+        },
+        932,
+      ),
+    );
+    expect(exchanges).toEqual([]);
+    expect(h.agent.started).toEqual([]);
+    expect(h.port.bodies("createMessage").map((one) => one.content)).toEqual([
+      WORDS.directNotLinked,
+    ]);
+  });
+
+  it("gives no key for an installation of another server than the key's, of another application, or removed", async () => {
+    const lookup = hostKeyLookup(h.cipher);
+    const one = installation(h.cipher);
+    const request = (
+      key: Partial<ThreadKey>,
+      over: Partial<DiscordTurn["installation"]> = {},
+    ) => ({
+      applicationId: "deployment-1",
+      externalEventId: "discord:1",
+      externalUserId: ALICE,
+      principalId: "",
+      prompt: "",
+      provenance: {
+        installation: { ...one, ...over },
+        key: {
+          applicationId: APPLICATION,
+          channelId: CHANNEL,
+          guildId: GUILD,
+          thread: "",
+          ...key,
+        },
+        messageId: id(1),
+        private: false,
+        threadExists: false,
+        userId: ALICE,
+      },
+    });
+    expect(await lookup(request({}))).toBe("dlhk_test_key");
+    expect(await lookup(request({ guildId: DIRECT }))).toBe("dlhk_test_key");
+    expect(await lookup(request({ guildId: OTHER }))).toBeUndefined();
+    expect(await lookup(request({ applicationId: id(77) }))).toBeUndefined();
+    expect(await lookup(request({}, { state: "removed" }))).toBeUndefined();
+    // A sealed key opens only as the installation it was sealed for.
+    await expect(lookup(request({}, { guildId: OTHER }))).resolves.toBe(
+      undefined,
+    );
+    await expect(
+      lookup(request({ guildId: DIRECT }, { guildId: OTHER })),
+    ).rejects.toThrow();
+  });
+
+  it("opens in Datalayer from a direct message's card, as the server's installation", async () => {
+    const renderId = "0123456789abcdef0123456789abcdef";
+    await h.store.saveComponent({
+      applicationId: APPLICATION,
+      guildId: GUILD,
+      kind: "open",
+      ownerId: ALICE,
+      payload: {
+        applicationId: "deployment-2",
+        kind: "session",
+        target: "01KA0000000000000000000001",
+      },
+      renderId,
+    });
+    const pressed: InteractionJob = {
+      ...press(h, "open", renderId, ALICE, 933),
+      key: {
+        applicationId: APPLICATION,
+        channelId: DM,
+        guildId: DIRECT,
+        thread: DM,
+      },
+    };
+    await h.worker.handle(pressed);
+    expect(exchanges.map((one) => one.hostKey)).toEqual(["dlhk_test_key"]);
+    expect(h.hosts.handoffs).toEqual([
+      { kind: "session", target: "01KA0000000000000000000001", user: ALICE },
+    ]);
+  });
+
+  it("says a server that is not connected as that, not as a failure", async () => {
+    // No key for the turn: what the exchange throws is the shape's sentence.
+    const refusing = new HostKeyCredentials<DiscordTurn>(
+      API,
+      async () => undefined,
+      discordShape,
+    );
+    const store = new MemoryStore();
+    const one = harness(store, undefined, testCipher(), undefined, refusing);
+    await connected(one);
+    await one.worker.handle(one.job({ n: 934 }));
+    expect(one.port.bodies("followUp").at(-1)?.content).toBe(
+      WORDS.notConnected,
+    );
   });
 });

@@ -10,6 +10,7 @@ import {
   targetOf,
 } from "../src/domain.js";
 import { keyOf } from "../src/interactions.js";
+import { installation, testCipher } from "./support/discord.js";
 
 /**
  * The adapter's half of the shared contracts (DC-006):
@@ -100,6 +101,7 @@ describe("Discord's forms of the host contracts (DC-006)", () => {
       principalId: "p",
       prompt: "x",
       provenance: {
+        installation: installation(testCipher()),
         key: thread,
         messageId: discord.target.messageId!,
         private: false,

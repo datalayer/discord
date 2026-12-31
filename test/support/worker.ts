@@ -1,9 +1,11 @@
 import {
   DEFAULT_QUOTAS,
   MemoryQuotaStore,
+  type HostCredentials,
   type SecretCipher,
 } from "@datalayer/agent-runtimes/lib/portable/hosts";
 
+import type { DiscordTurn } from "../../src/domain.js";
 import type { InteractionJob } from "../../src/interactions.js";
 import type { SessionChannelSource } from "../../src/session-channels.js";
 import { MemoryStore, type DiscordStore } from "../../src/store.js";
@@ -50,6 +52,11 @@ export function harness(
   instance?: string,
   cipher: SecretCipher = testCipher(),
   channels?: SessionChannelSource,
+  /**
+   * The credentials every turn, binding, stop and *Open in Datalayer* asks
+   * first, as the service's own clients do, before the fakes answer.
+   */
+  credentials?: HostCredentials<DiscordTurn>,
 ): Harness {
   const clock = new FakeClock();
   const port = new FakePort();
@@ -57,6 +64,19 @@ export function harness(
   const agent = new FakeAgent(clock);
   const quotas = new MemoryQuotaStore();
   const asPerson = new FakeAsPerson();
+  if (credentials) {
+    for (const method of ["startTurn", "bindSession", "stopTurn"] as const) {
+      const fake = agent[method].bind(agent) as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      Object.assign(agent, {
+        [method]: async (...args: unknown[]) => {
+          await credentials.forTurn(args.at(-1) as never);
+          return fake(...args);
+        },
+      });
+    }
+  }
   const worker = new Worker({
     agent,
     asPerson,
@@ -67,7 +87,10 @@ export function harness(
     ...(instance ? { instance } : {}),
     limits: DEFAULT_QUOTAS,
     logger: quietLogger(),
-    openLink: (request, kind, target) => hosts.openLink(request, kind, target),
+    openLink: async (request, kind, target) => {
+      await credentials?.forTurn(request);
+      return hosts.openLink(request, kind, target);
+    },
     port,
     quotas,
     store,

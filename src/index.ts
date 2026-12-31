@@ -31,7 +31,7 @@ import {
 import { HttpDiscordPort } from "./discord-port.js";
 import {
   discordShape,
-  externalIdOf,
+  hostKeyLookup,
   type DiscordTurn,
   type DiscordTurnRequest,
 } from "./domain.js";
@@ -77,15 +77,8 @@ const ports = new ApplicationPorts(
   (settings) => new HttpDiscordPort(settings, limiter),
 );
 const hosts = new DatalayerHostClient(config.DATALAYER_API_URL);
-const hostKeyFor = async (request: { provenance: DiscordTurn }) => {
-  const { applicationId, guildId } = request.provenance.key;
-  const installation = await store.installation(applicationId, guildId);
-  if (!installation || installation.state === "removed") return undefined;
-  return cipher.decrypt(
-    installation.hostKey,
-    externalIdOf(applicationId, guildId),
-  );
-};
+// A turn's host key is its installation's, as the worker resolved it.
+const hostKeyFor = hostKeyLookup(cipher);
 const credentials = new HostKeyCredentials(
   config.DATALAYER_API_URL,
   hostKeyFor,

@@ -43,6 +43,8 @@ import {
   isDirect,
   placeOf,
   threadIdOf,
+  notBound,
+  sealed,
   type DiscordTurn,
   type DiscordTurnRequest,
   type ThreadKey,
@@ -492,7 +494,7 @@ export class Worker {
         this.#turn(job, "", {
           applicationId: linked.address,
           channel: linked,
-          guildId: installation.guildId,
+          installation,
           key: job.key,
           messageId: job.id,
           owner,
@@ -964,7 +966,7 @@ export class Worker {
       this.#turn(job, token, {
         applicationId,
         binding,
-        guildId: installation.guildId,
+        installation,
         key,
         messageId,
         owner,
@@ -1076,8 +1078,8 @@ export class Worker {
        * who writes from the channel stops, opens and answers nothing.
        */
       channel?: LinkedChannel;
-      /** The installation's server (a direct message's key names none). */
-      guildId: string;
+      /** The installation the turn runs with (a direct message's key names no server). */
+      installation: Installation;
       key: ThreadKey;
       messageId: string;
       owner: string;
@@ -1105,6 +1107,7 @@ export class Worker {
       principalId: turn.principalUid,
       prompt,
       provenance: {
+        installation: sealed(turn.installation),
         key: turn.key,
         messageId: turn.messageId,
         private: job.ephemeral,
@@ -1135,7 +1138,10 @@ export class Worker {
         error.status < 500
       ) {
         logger.audit("identity.refused", {
-          installation: externalIdOf(turn.key.applicationId, turn.guildId),
+          installation: externalIdOf(
+            turn.key.applicationId,
+            turn.installation.guildId,
+          ),
           reason: "channel",
           user: job.userId,
         });
@@ -1146,12 +1152,18 @@ export class Worker {
         [401, 403, 404].includes(error.status)
       ) {
         logger.audit("identity.refused", {
-          installation: externalIdOf(turn.key.applicationId, turn.guildId),
+          installation: externalIdOf(
+            turn.key.applicationId,
+            turn.installation.guildId,
+          ),
           reason: String(error.status),
           user: job.userId,
         });
         return this.#privately(job, token, WORDS.refusedByDatalayer);
       }
+      // No host key for the turn: the server is not connected, said so.
+      if (notBound(error))
+        return this.#privately(job, token, WORDS.notConnected);
       logger.error("turn.failed", { error, interaction: job.id });
       return this.#privately(job, token, WORDS.failed);
     }
@@ -1160,7 +1172,7 @@ export class Worker {
       channelId: turn.key.parentId ?? turn.key.channelId,
       deploymentUid: turn.applicationId,
       generation,
-      guildId: turn.guildId,
+      guildId: turn.installation.guildId,
       openedBy: turn.binding?.openedBy ?? job.userId,
       sessionUid: stream.sessionId,
       threadExists: inThread,
@@ -1197,7 +1209,7 @@ export class Worker {
     if (stopId)
       await store.saveComponent({
         applicationId: turn.key.applicationId,
-        guildId: turn.guildId,
+        guildId: turn.installation.guildId,
         kind: "stop",
         ownerId: job.userId,
         payload: {
@@ -1363,7 +1375,7 @@ export class Worker {
     if (openId)
       await store.saveComponent({
         applicationId: turn.key.applicationId,
-        guildId: turn.guildId,
+        guildId: turn.installation.guildId,
         kind: "open",
         ownerId: job.userId,
         payload: {
@@ -1388,7 +1400,7 @@ export class Worker {
       postId = newRenderId();
       await store.saveComponent({
         applicationId: turn.key.applicationId,
-        guildId: turn.guildId,
+        guildId: turn.installation.guildId,
         kind: "post",
         ownerId: job.userId,
         payload: {
@@ -1419,7 +1431,7 @@ export class Worker {
       const askingId = newRenderId();
       await store.saveComponent({
         applicationId: turn.key.applicationId,
-        guildId: turn.guildId,
+        guildId: turn.installation.guildId,
         kind: "asking",
         ownerId: job.userId,
         payload: {
@@ -1434,7 +1446,7 @@ export class Worker {
         const choiceId = newRenderId();
         await store.saveComponent({
           applicationId: turn.key.applicationId,
-          guildId: turn.guildId,
+          guildId: turn.installation.guildId,
           kind: "answer",
           ownerId: job.userId,
           payload: {
@@ -1908,6 +1920,8 @@ export class Worker {
   async #open(
     job: InteractionJob,
     token: string,
+    installation: Installation,
+    hostKey: string,
     row: ComponentRow,
   ): Promise<void> {
     const say = (text: string) => this.#privately(job, token, text);
@@ -1921,15 +1935,6 @@ export class Worker {
         `An Open button's row names nothing to open: ${row.renderId}`,
       );
     if (row.ownerId !== job.userId) return say(WORDS.openNotYours);
-    const installation = await this.deps.store.installation(
-      job.key.applicationId,
-      job.key.guildId,
-    );
-    if (!installation) return say(WORDS.notConnected);
-    const hostKey = this.deps.cipher.decrypt(
-      installation.hostKey,
-      externalIdOf(installation.applicationId, installation.guildId),
-    );
     const link = await this.#linked(installation, hostKey, job.userId);
     if (!link.linked) return say(WORDS.notLinked);
     let path: string;
@@ -1942,6 +1947,7 @@ export class Worker {
           principalId: link.principalUid ?? "",
           prompt: "",
           provenance: {
+            installation: sealed(installation),
             key: job.key,
             messageId: job.id,
             private: true,
@@ -1964,6 +1970,7 @@ export class Worker {
         });
         return say(WORDS.refusedByDatalayer);
       }
+      if (notBound(error)) return say(WORDS.notConnected);
       throw error;
     }
     return say(
@@ -2198,6 +2205,7 @@ export class Worker {
         principalId: link.principalUid ?? "",
         prompt: "",
         provenance: {
+          installation: sealed(installation),
           key,
           messageId,
           private: false,
@@ -2487,6 +2495,7 @@ export class Worker {
           principalId: link.principalUid ?? "",
           prompt: "",
           provenance: {
+            installation: sealed(installation),
             key: job.key,
             messageId: job.id,
             private: job.ephemeral,
@@ -2502,11 +2511,16 @@ export class Worker {
           );
           return;
         }
+        if (notBound(error)) {
+          await this.deps.port.followUp(token, privately(WORDS.notConnected));
+          return;
+        }
         throw error;
       }
       return;
     }
-    if (component.kind === "open") return this.#open(job, token, row);
+    if (component.kind === "open")
+      return this.#open(job, token, installation, hostKey, row);
     if (component.kind === "post")
       return this.#post(job, token, installation, hostKey, row);
     if (component.kind === "direct") return this.#chooseDirect(job, token, row);

@@ -30,6 +30,7 @@ import {
   GUILD,
   id,
   installation,
+  testCipher,
 } from "../support/discord.js";
 import { connected, harness, type Harness } from "../support/worker.js";
 
@@ -382,6 +383,7 @@ describe("the channel credential exchange", () => {
     principalId: "",
     prompt: "hello",
     provenance: {
+      installation: installation(testCipher()),
       key: {
         applicationId: APPLICATION,
         channelId: id(700),

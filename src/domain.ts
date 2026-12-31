@@ -1,7 +1,10 @@
 import {
+  type EncryptedSecret,
+  type HostKeyLookup,
   type HostShape,
   type HostTurnRequest,
   type Place,
+  type SecretCipher,
 } from "@datalayer/agent-runtimes/lib/portable/hosts";
 
 import { SELF } from "./discord-port.js";
@@ -38,6 +41,13 @@ export type ThreadKey = Readonly<{
 /** A turn's provenance as Discord knows it: where, who, and which message or interaction. */
 export type DiscordTurn = Readonly<{
   key: ThreadKey;
+  /**
+   * The installation the turn runs with, as the worker resolved it: the
+   * key's server, or, for a direct message (whose key names none), the
+   * server the person is linked in. Never read from what a message says.
+   * Its host key travels sealed, so the credential exchange reads no store.
+   */
+  installation: TurnInstallation;
   /** The interaction's `@original` message, or the gateway message. */
   messageId: string;
   userId: string;
@@ -50,6 +60,21 @@ export type DiscordTurn = Readonly<{
   /** Whether only the person sees the turn (an ephemeral `/ask`): nothing of it is posted where others read. */
   private: boolean;
 }>;
+
+/** What a turn keeps of its installation: enough to open its host key. */
+export type TurnInstallation = Readonly<{
+  applicationId: string;
+  guildId: string;
+  /** Encrypted, bound to `<application_id>:<guild_id>`. */
+  hostKey: EncryptedSecret;
+  state: "active" | "paused" | "removed";
+}>;
+
+/** An installation as a turn keeps it: its host key still sealed, nothing else of its row. */
+export function sealed(installation: TurnInstallation): TurnInstallation {
+  const { applicationId, guildId, hostKey, state } = installation;
+  return { applicationId, guildId, hostKey, state };
+}
 
 export type DiscordTurnRequest = HostTurnRequest<DiscordTurn>;
 
@@ -95,7 +120,9 @@ export function placeOf(key: ThreadKey): Place {
  * without one, and PUT again once its answer's thread is started; a
  * private turn says so, so nothing of it is delivered where others read.
  */
-export function targetOf(turn: DiscordTurn): Record<string, unknown> {
+export function targetOf(
+  turn: Omit<DiscordTurn, "installation">,
+): Record<string, unknown> {
   return {
     applicationId: turn.key.applicationId,
     channelId: turn.key.parentId ?? turn.key.channelId,
@@ -126,3 +153,31 @@ export const discordShape: HostShape<DiscordTurn> = {
   }),
   targetOf: (request) => targetOf(request.provenance),
 };
+
+/**
+ * A turn's host key: its installation's, opened in memory (no store read,
+ * however often the client asks during a turn). None for an installation
+ * that was removed, of another application, or of another server than the
+ * key's (a direct message's key names none).
+ */
+export function hostKeyLookup(
+  cipher: SecretCipher,
+): HostKeyLookup<DiscordTurn> {
+  return async ({ provenance: { installation, key } }) => {
+    if (
+      installation.state === "removed" ||
+      installation.applicationId !== key.applicationId ||
+      (!isDirect(key) && installation.guildId !== key.guildId)
+    )
+      return undefined;
+    return cipher.decrypt(
+      installation.hostKey,
+      externalIdOf(installation.applicationId, installation.guildId),
+    );
+  };
+}
+
+/** Whether a turn failed for want of a host key: its server is not connected. */
+export function notBound(error: unknown): boolean {
+  return error instanceof Error && error.message === NOT_CONNECTED;
+}

@@ -42,7 +42,11 @@
 #        Every sentence names the application it is said by (its own mention; its name in command descriptions and a modal's title):
 #        an application connected before is installed again, which keeps its name and registers its commands anew; until then its
 #        interactions are refused. The removal reconciliation runs a few minutes after a worker starts, then daily. agent-runtimes 1.14.26.
-VERSION ?= 0.1.14
+# 0.1.15: a direct message is answered — a turn carries the installation the worker resolved (its host key sealed), so the
+#        credential exchange finds the key of the server the person is linked in (a direct message's key names none) and
+#        reads no store; Open in Datalayer and Stop work from a direct message's card; a server with no host key is told
+#        it is not connected.
+VERSION ?= 0.1.15
 REGISTRY ?= $(DATALAYER_DOCKER_REGISTRY)
 EXPORT := $(HOME)/.cache/discord-export-$(shell git rev-parse --short HEAD)
 
